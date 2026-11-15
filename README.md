@@ -104,7 +104,7 @@ WEATHER_PIRATE_KEY=
 | `weather.alert` | 生效中的预警；等级统一为中央气象台蓝/黄/橙/红四级；没有变化不重复投递。 |
 | `weather.next_day` | 每晚推送：明天的天气（逐日源按白天/夜间，逐小时源按当天时次汇总，详略跟随 `forecastDetail`）加当前生效中的预警；需要打开「每晚推送」。 |
 
-四类事件都用 `origin: 'external'` 投递。地名、天气现象、预警标题这些由数据源写的文本会先压平换行、限制长度（预警标题再加「」标出边界），然后按外部事件框定进入对话，不会被当成扩展自己或操作者说的话。因此本包不再声明 `injection-risk`；市场里已经打上的标签需要维护者移除，见下节。
+四类事件都用 `origin: 'external'` 投递。地名、天气现象、预警标题这些由数据源写的文本会先压平换行、限制长度（预警标题再加「」标出边界），然后按外部事件框定进入对话，不会被当成扩展自己或操作者说的话。因此本包不再声明 `injection-risk`；市场里 0.1.x 打上的「注入风险」标签也已由维护者移除，见下节。
 
 ### 工具
 
@@ -128,9 +128,7 @@ WEATHER_PIRATE_KEY=
 
 `package.json` 的 `cortico.tags` 只声明 `internet`：本包会向互联网请求天气数据。第三方文本的注入风险已经在投递层处理（见「事件」一节），所以不再自我声明 `injection-risk`。
 
-市场索引会沿用维护者此前打过的警示标签，直到他们移除。摘掉已经显示的「注入风险」要向 <https://github.com/Pal-AI-Lab/cortico-extensions> 提一个 `[tags] 包名` 的 issue（字段是 `package` / `remove` / `reason` / `evidence`；`add` 留空，写「无」会被 triage 当成未知标签）。
-
-0.2.0 的申请已经提交：<https://github.com/Pal-AI-Lab/cortico-extensions/issues/742>，证据指向修复提交、`push()` 的 external 出口、回归测试与 npm 页面。
+0.1.x 留下的「注入风险」标签已由维护者移除：申请见 <https://github.com/Pal-AI-Lab/cortico-extensions/issues/742>，移除记录在索引仓 `index.json` 的 `overrides["cortico-world-weather"].removeTags` 里（PR <https://github.com/Pal-AI-Lab/cortico-extensions/pull/925>）。
 
 ## 已知限制
 
