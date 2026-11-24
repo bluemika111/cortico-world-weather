@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- 修掉 0.3.0 装好后「数据源和推送地区」页签报「面板产物中没有 `source`」：面板产物的 URL 带版本号、按 immutable 缓存，版本没变时应用会继续用缓存里的旧 `webui.js`。版本号顺延，URL 一变就会重新取。
+- `npm pack` / `npm publish` 之前自动跑一次 `build`（`prepack`），打包时不会再带上旧的 `dist/webui.js`。
+
 ## 0.3.0
 
 - World 页的「天气」下拆成两个面板页签：「天气开关」与「数据源和推送地区」。

@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-weather",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "Cortico World: hands Coo current weather, 1/6/12/24/48-hour forecasts and China Meteorological Administration-style alerts from seven selectable providers",
   "license": "MIT",
@@ -61,7 +61,8 @@
     "build": "esbuild src/webui/client.ts --bundle --format=esm --platform=browser --target=es2020 --outfile=dist/webui.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "describe": "tsx scripts/gen-describe.ts"
+    "describe": "tsx scripts/gen-describe.ts",
+    "prepack": "npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -150,7 +150,7 @@ WEATHER_PIRATE_KEY=
 ```powershell
 cd cortico-world-weather
 corepack pnpm install
-corepack pnpm run build          # 面板产物 dist/webui.js
+corepack pnpm run build          # 面板产物 dist/webui.js（npm pack / publish 前会自动跑）
 corepack pnpm exec vitest run    # 92 个用例
 corepack pnpm exec tsc --noEmit
 corepack pnpm exec tsc -p tsconfig.web.json --noEmit
