@@ -29,6 +29,7 @@ corepack pnpm exec tsx scripts/extension-check.ts "<扩展目录>/cortico-world-
 - Open-Meteo 没有天气预警端点；不要为了「对齐」而给它编造预警。`capabilities.alerts` 必须保持 `false`。
 - 中国气象数据网默认接的是观测资料；不要把它包装成预报源。
 - 预警只有变化才投递；`weather.now` / `weather.forecast` 每轮投递但会撤回上一条未投递的同类型事件。
+- 「即时通知」单独按分钟拉预警（`armAlert()` / `runAlertPoll()`），与整轮取数共用 `lastAlertSignature`，所以不会重复报警；`fetchAlertsOnly()` 对中央气象台、和风天气只发预警端点，其余数据源复用整份取数。`providerHasAlerts()` 为 false 的源不排这个循环。
 - 所有事件都用 `origin: 'external'` 投递（`push()` 里固定）。正文里的地名、天气现象、预警标题都是数据源写的文本：`model-text.ts` 的 `flat()/token()/quoted()` 负责压平换行并限长，别把它们改回 `internal`，也别新加一条不走 `push()` 的投递路径。
 - 三项开关全关时运行时恢复「现在天气」；未来的五个时次全关时 `normalizeHorizons()` 保留 24 小时。面板负责禁用最后一个，别只改一边。
 - `nowDetail` / `forecastDetail` 只作用于投递的事件与每晚推送；工具回执始终 `detailed`（时次仍跟开关）。新增渲染分支时保持这个区分。

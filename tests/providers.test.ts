@@ -10,7 +10,7 @@ import { fetchQWeather } from '../src/providers/qweather.ts';
 import { fetchOpenMeteo } from '../src/providers/openmeteo.ts';
 import { fetchPirate } from '../src/providers/pirate.ts';
 import { fetchCma } from '../src/providers/cma.ts';
-import { fetchWeather } from '../src/providers/index.ts';
+import { fetchAlertsOnly, fetchWeather } from '../src/providers/index.ts';
 import { credentialIssue, preflightIssue } from '../src/credentials.ts';
 import { levelFrom, makeAlert, typeFrom } from '../src/alerts.ts';
 
@@ -575,5 +575,76 @@ describe('预警标题里的发报时间', () => {
   it('标题只有时间时不切', () => {
     const alert = makeAlert({ title: '2026年11月7日2时15分', type: '雷电', level: '黄色', timezone: TZ });
     expect(alert?.title).toBe('2026年11月7日2时15分');
+  });
+});
+
+describe('预警即时通知的取数', () => {
+  it('中央气象台只拉预警列表，不取实况与预报', async () => {
+    const urls: string[] = [];
+    const req = makeRequest({ provider: 'nmc', province: '北京市', city: '北京' }, (url) => {
+      urls.push(url);
+      if (url.includes('/rest/findAlarm')) {
+        return {
+          data: {
+            page: {
+              list: [
+                {
+                  alertid: 'bj1',
+                  title: '北京市气象台发布暴雨蓝色预警',
+                  issuetime: '2026/11/02 20:38',
+                  url: '/publish/alarm/bj1.html',
+                },
+              ],
+            },
+            provinceAlarms: [],
+          },
+        };
+      }
+      throw new Error(`unexpected url: ${url}`);
+    });
+    const poll = await fetchAlertsOnly(req);
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain('/rest/findAlarm');
+    expect(poll.alerts).toHaveLength(1);
+    expect(poll.alerts[0]).toMatchObject({ type: '暴雨', level: '蓝色' });
+    expect(poll.providerName).toBe('中央气象台');
+  });
+
+  it('和风天气只请求预警端点', async () => {
+    const urls: string[] = [];
+    const req = makeRequest(
+      { provider: 'qweather', autoGeocode: false, latitude: 39.9, longitude: 116.4 },
+      (url) => {
+        urls.push(url);
+        if (url.includes('/warning/now')) {
+          return {
+            code: '200',
+            warning: [
+              {
+                id: 'w1',
+                title: '北京市气象台发布大风蓝色预警',
+                typeName: '大风',
+                level: '蓝色',
+                pubTime: '2026-11-02T20:38+08:00',
+              },
+            ],
+          };
+        }
+        throw new Error(`unexpected url: ${url}`);
+      },
+      { WEATHER_QWEATHER_KEY: 'test-key' },
+    );
+    const poll = await fetchAlertsOnly(req);
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain('/warning/now');
+    expect(poll.alerts).toHaveLength(1);
+    expect(poll.alerts[0]).toMatchObject({ type: '大风', level: '蓝色' });
+  });
+
+  it('不提供预警的数据源直接说明', async () => {
+    const req = makeRequest({ provider: 'openmeteo', autoGeocode: false }, () => {
+      throw new Error('不该发请求');
+    });
+    await expect(fetchAlertsOnly(req)).rejects.toThrow('不提供天气预警');
   });
 });

@@ -21,9 +21,11 @@ import {
   detailOptions,
   normalizeHorizons,
   normalizeSections,
+  parseAlertMinutes,
   parseDetailMode,
   parseNightlyTime,
   parseRefreshHours,
+  providerHasAlerts,
   WEATHER_DEFAULTS,
   withTrimmedText,
 } from '../src/config.ts';
@@ -296,5 +298,24 @@ describe('取数排程', () => {
     expect(parseNightlyTime(' 20:00 ')).toEqual({ hour: 20, minute: 0 });
     expect(parseNightlyTime('25:00')).toEqual({ hour: 20, minute: 0 });
     expect(parseNightlyTime('晚上八点')).toEqual({ hour: 20, minute: 0 });
+  });
+});
+
+describe('预警即时通知的配置', () => {
+  it('间隔只认 1–60 的整数分钟，其余回到 5', () => {
+    expect(parseAlertMinutes(3)).toBe(3);
+    expect(parseAlertMinutes('10')).toBe(10);
+    expect(parseAlertMinutes(0)).toBe(5);
+    expect(parseAlertMinutes(61)).toBe(5);
+    expect(parseAlertMinutes(2.5)).toBe(5);
+    expect(parseAlertMinutes('abc')).toBe(5);
+    expect(parseAlertMinutes(undefined)).toBe(5);
+  });
+
+  it('中国气象数据网与 Open-Meteo 没有预警', () => {
+    expect(providerHasAlerts('cma')).toBe(false);
+    expect(providerHasAlerts('openmeteo')).toBe(false);
+    expect(providerHasAlerts('nmc')).toBe(true);
+    expect(providerHasAlerts('qweather')).toBe(true);
   });
 });

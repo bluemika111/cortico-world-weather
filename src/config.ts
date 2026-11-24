@@ -36,6 +36,10 @@ export interface WeatherConfigSection {
   showNow: boolean;
   showForecast: boolean;
   showAlerts: boolean;
+  /** 预警即时通知：单独按分钟轮询预警，有变化立即投递。 */
+  alertPush: boolean;
+  /** 即时通知的轮询间隔（分钟），1–60。 */
+  alertEvery: number;
   /** 到点投递一条「次日天气 + 当前预警」。 */
   nightlyPush: boolean;
 
@@ -81,6 +85,8 @@ export const WEATHER_DEFAULTS: WeatherConfigSection = {
   showNow: true,
   showForecast: true,
   showAlerts: true,
+  alertPush: false,
+  alertEvery: 5,
   nightlyPush: false,
   nowDetail: 'detailed',
   forecastDetail: 'detailed',
@@ -108,6 +114,17 @@ export function parseProvider(value: unknown): ProviderId {
 export function parseRefreshHours(value: unknown): number {
   const n = Number(value);
   return Number.isInteger(n) && n >= 1 && n <= 48 ? n : 6;
+}
+
+/** 预警即时通知的间隔：只接受 1–60 的整数分钟，其余回到默认的 5 分钟。 */
+export function parseAlertMinutes(value: unknown): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 60 ? n : 5;
+}
+
+/** 中国气象数据网只有观测资料，Open-Meteo 没有预警端点。 */
+export function providerHasAlerts(provider: ProviderId): boolean {
+  return provider !== 'cma' && provider !== 'openmeteo';
 }
 
 const NIGHTLY_FALLBACK = { hour: 20, minute: 0 };
@@ -274,6 +291,11 @@ const ZH = {
   forecastDetail: '未来天气的详细程度',
   forecastDetailDescription:
     '简略每个时次写天气现象、气温与降水概率；详细照旧，再加降水量与风。每晚推送的明天天气跟随这里。weather_forecast 工具的回执不受这里影响，永远给全。',
+  alertPush: '预警即时通知',
+  alertPushDescription:
+    '打开后按下面的分钟数单独请求一次预警，比取数时次勤得多；仍只在新增、解除或等级变化时投递。数据源不提供预警时这项不起作用。',
+  alertEvery: '即时通知间隔（分钟）',
+  alertEveryDescription: '1–60，默认 5。间隔越短越及时，也越费数据源的请求额度。',
   horizons: '投递哪些未来时次',
   horizonsDescription: '1/6/12/24/48 小时各自开关，至少留一个；五个都关时自动保留 24 小时。',
   horizon1h: '1 小时后',
@@ -367,6 +389,11 @@ const EN = {
   forecastDetail: 'Detail level of the forecast',
   forecastDetailDescription:
     'Brief gives condition, temperature and precipitation probability per horizon; detailed adds precipitation amount and wind. The nightly next-day push follows this. The weather_forecast tool always returns everything.',
+  alertPush: 'Instant alert notifications',
+  alertPushDescription:
+    'Check alerts separately every few minutes, far more often than the fetch slots; still delivered only when they appear, clear or change level. Has no effect on a provider without alerts.',
+  alertEvery: 'Instant notification interval (minutes)',
+  alertEveryDescription: '1–60, default 5. Shorter is quicker and uses more of the provider quota.',
   horizons: 'Which forecast horizons to deliver',
   horizonsDescription: 'Switch 1/6/12/24/48 hours individually; at least one stays on, and all-off falls back to 24 hours.',
   horizon1h: '1 hour ahead',
@@ -505,6 +532,20 @@ export function weatherConfigGroups(language: Language): ConfigGroup[] {
           description: t.showAlertsDescription,
           'x-hot': true,
         },
+        'worlds.weather.alertPush': {
+          type: 'boolean',
+          title: t.alertPush,
+          description: t.alertPushDescription,
+          'x-hot': true,
+        },
+        'worlds.weather.alertEvery': {
+          type: 'integer',
+          title: t.alertEvery,
+          description: t.alertEveryDescription,
+          minimum: 1,
+          maximum: 60,
+          'x-hot': true,
+        },
         'worlds.weather.nowDetail': {
           type: 'string',
           title: t.nowDetail,
@@ -625,7 +666,9 @@ export function weatherConfigGroups(language: Language): ConfigGroup[] {
       w('showForecast'), w('forecastDetail'), w('horizon1h'), w('horizon6h'), w('horizon12h'),
       w('horizon24h'), w('horizon48h'),
     ]),
-    group('world:weather.alerts', t.alertsTitle, t.alertsDescription, [w('showAlerts')]),
+    group('world:weather.alerts', t.alertsTitle, t.alertsDescription, [
+      w('showAlerts'), w('alertPush'), w('alertEvery'),
+    ]),
     group('world:weather.schedule', t.scheduleTitle, t.scheduleDescription, [
       w('requestEvery'), w('nightlyPush'), w('nightlyPushTime'),
     ]),

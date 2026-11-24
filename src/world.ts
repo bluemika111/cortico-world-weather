@@ -5,7 +5,8 @@
  * - 「天气预警」只在新增、解除或等级变化时投递，避免重复报警；
  * - 正文全部按外部事件投递：数据源写的文本不能被当成我们自己的话；
  * - 三类信息至少保留一项，全关时自动恢复「现在天气」；未来时次同理，全关保留 24 小时；
- * - 另可打开「每晚推送」，到点递一条明天的天气加当前生效预警。
+ * - 另可打开「每晚推送」，到点递一条明天的天气加当前生效预警；
+ * - 「天气预警」还能开「即时通知」：按分钟单独拉预警，有变化立即投递。
  */
 import { fileURLToPath } from 'node:url';
 import type {
@@ -22,10 +23,12 @@ import {
   normalizeHorizons,
   normalizeSections,
   needsCoordinates,
+  parseAlertMinutes,
   parseDetailMode,
   parseNightlyTime,
   parseProvider,
   parseRefreshHours,
+  providerHasAlerts,
   providerLabel,
   weatherConfigGroups,
   withTrimmedText,
@@ -34,7 +37,7 @@ import {
 import { SECRET_NAMES } from './credentials.ts';
 import { alertsSignature } from './alerts.ts';
 import { makeFetchJson } from './http.ts';
-import { fetchWeather } from './providers/index.ts';
+import { fetchAlertsOnly, fetchWeather, type AlertPoll } from './providers/index.ts';
 import { formatDateKey, formatLocalDateTime, nextSlotAt, nextWallClockAt, tomorrowNoonMs } from './location.ts';
 import { renderAlerts, renderForecast, renderNextDay, renderNow, renderWeatherError } from './model-text.ts';
 import type { DetailMode, FetchJson, HorizonHours, WeatherSnapshot } from './types.ts';
@@ -80,6 +83,8 @@ export interface WeatherWorldOptions {
   secret?: (name: string) => string;
   /** 测试注入：跳过真实网络，直接给一份快照。 */
   fetchSnapshot?: (cfg: WeatherConfigSection, nowMs: number) => Promise<WeatherSnapshot>;
+  /** 测试注入：预警即时通知的取数。 */
+  fetchAlerts?: (cfg: WeatherConfigSection, nowMs: number) => Promise<AlertPoll>;
   /** 测试注入：适配器网络层。 */
   fetchJson?: FetchJson;
   /** 装配层写回配置；自动经纬度解析成功后回填。 */
@@ -106,6 +111,8 @@ export class WeatherWorld implements World {
   private armedHours = 0;
   private nightlyDueAt = Number.POSITIVE_INFINITY;
   private armedNightly = '';
+  private alertDueAt = Number.POSITIVE_INFINITY;
+  private armedAlert = '';
   private snapshot: WeatherSnapshot | null = null;
   private snapshotKey = '';
   private refreshing: Promise<void> | null = null;
@@ -256,6 +263,8 @@ export class WeatherWorld implements World {
         location: cfg.city || cfg.province || '-',
         interval: parseRefreshHours(cfg.requestEvery),
         autoGeocode: cfg.autoGeocode === true,
+        alertPush: cfg.alertPush === true,
+        alertEvery: parseAlertMinutes(cfg.alertEvery),
         nightlyPush: cfg.nightlyPush,
         nightlyPushTime: formatNightlyTime(parseNightlyTime(cfg.nightlyPushTime)),
         nextFetchAt: Number.isFinite(this.nextDueAt)
@@ -321,6 +330,7 @@ export class WeatherWorld implements World {
     this.warned.clear();
     this.armNextFetch(this.clock());
     this.armNightly(this.clock());
+    this.armAlert(this.clock());
     // 启动不阻塞模型循环；网络失败只记日志，下一轮再试。
     void this.refreshNow(true);
     this.schedule();
@@ -339,6 +349,8 @@ export class WeatherWorld implements World {
     this.armedHours = 0;
     this.nightlyDueAt = Number.POSITIVE_INFINITY;
     this.armedNightly = '';
+    this.alertDueAt = Number.POSITIVE_INFINITY;
+    this.armedAlert = '';
   }
 
   private schedule(): void {
@@ -355,8 +367,10 @@ export class WeatherWorld implements World {
     if (!this.running || !this.host) return;
     if (parseRefreshHours(this.cfg.requestEvery) !== this.armedHours) this.armNextFetch(this.clock());
     if (this.nightlyKey() !== this.armedNightly) this.armNightly(this.clock());
+    if (this.alertKey() !== this.armedAlert) this.armAlert(this.clock());
     if (this.clock() >= this.nextDueAt) await this.refreshNow(true);
     if (this.clock() >= this.nightlyDueAt) await this.runNightlyPush();
+    if (this.clock() >= this.alertDueAt) await this.runAlertPoll();
   }
 
   /** 取数排在本地 00:00 起算的整点时次；刚失败过时提前重试。 */
@@ -384,6 +398,67 @@ export class WeatherWorld implements World {
     }
     const time = parseNightlyTime(cfg.nightlyPushTime);
     this.nightlyDueAt = nextWallClockAt(nowMs, this.opts.timezone, time.hour, time.minute);
+  }
+
+  /** 「即时通知」的开关与间隔；预警或即时通知关着时不排。 */
+  private alertKey(): string {
+    const cfg = this.cfg;
+    if (!cfg.alertPush || !normalizeSections(cfg).alerts) return 'off';
+    return `${parseAlertMinutes(cfg.alertEvery)}m`;
+  }
+
+  private armAlert(nowMs: number): void {
+    const key = this.alertKey();
+    this.armedAlert = key;
+    this.alertDueAt =
+      key === 'off' ? Number.POSITIVE_INFINITY : nowMs + parseAlertMinutes(this.cfg.alertEvery) * 60_000;
+  }
+
+  /** 按分钟单独拉一次预警；有变化才投递，和整轮取数共用同一份签名。 */
+  private async runAlertPoll(): Promise<void> {
+    const nowMs = this.clock();
+    this.armAlert(nowMs);
+    const cfg = this.cfg;
+    if (!cfg.alertPush || !normalizeSections(cfg).alerts) return;
+    const provider = parseProvider(cfg.provider);
+    if (!providerHasAlerts(provider)) {
+      this.warnOnce(
+        `alert-poll:${provider}`,
+        `${providerLabel(provider, 'zh')} 不提供天气预警，「即时通知」不会取数。`,
+      );
+      return;
+    }
+    try {
+      const poll = this.opts.fetchAlerts
+        ? await this.opts.fetchAlerts(cfg, nowMs)
+        : await fetchAlertsOnly({
+            cfg,
+            sections: normalizeSections(cfg),
+            timezone: this.opts.timezone,
+            nowMs,
+            secret: (name) => this.secret(name),
+            fetchJson: this.fetchJson,
+          });
+      if (!this.running || !this.host) return;
+      const signature = alertsSignature(poll.alerts);
+      if (signature === this.lastAlertSignature) return;
+      this.lastAlertSignature = signature;
+      const view = {
+        alerts: poll.alerts,
+        ...(poll.alertsNote ? { alertsNote: poll.alertsNote } : {}),
+        providerName: poll.providerName,
+        timezone: this.opts.timezone,
+        location: { province: cfg.province, city: cfg.city },
+        capabilities: { alerts: true },
+      };
+      await this.push(this.host, 'weather.alert', renderAlerts(view), { trigger: 'flush' }, undefined, {
+        provider,
+        count: poll.alerts.length,
+        instant: true,
+      });
+    } catch (error) {
+      this.warnOnce(`alert-poll:${message(error)}`, `天气预警即时通知取数失败：${message(error)}`);
+    }
   }
 
   /** 每晚推送：明天的天气加当前生效中的预警，一天一次。 */

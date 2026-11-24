@@ -113,6 +113,20 @@ function parseAlerts(payload: Json, timezone: string): WeatherAlert[] {
   return sortAlerts(dedupeAlerts(alerts));
 }
 
+/** 只拉预警：给「即时通知」用，不取实况与预报。 */
+export async function fetchQWeatherAlerts(req: ProviderRequest): Promise<{ alerts: WeatherAlert[] }> {
+  const issue = credentialIssue(req.cfg, req.secret);
+  if (issue) throw new Error(issue);
+  const key = resolveCredential(req.cfg.qweatherKey, SECRET_NAMES.qweatherKey, req.secret);
+  const coordinates = await resolveCoordinates(req);
+  const location = `${coordinates.longitude.toFixed(2)},${coordinates.latitude.toFixed(2)}`;
+  const base = baseUrl(req.cfg.qweatherHost);
+  const common = new URLSearchParams({ location, key, lang: 'zh' });
+  const payload = await req.fetchJson<Json>(`${base}/warning/now?${common.toString()}`);
+  checkCode(payload, '预警');
+  return { alerts: parseAlerts(payload, req.timezone) };
+}
+
 export async function fetchQWeather(req: ProviderRequest): Promise<WeatherSnapshot> {
   const issue = credentialIssue(req.cfg, req.secret);
   if (issue) throw new Error(issue);

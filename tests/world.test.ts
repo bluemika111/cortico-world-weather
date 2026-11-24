@@ -473,6 +473,61 @@ describe('取数与每晚推送的排程', () => {
     await world.stop();
   });
 
+  it('预警即时通知按分钟单独取数，有变化才投递', async () => {
+    vi.setSystemTime(new Date(Date.parse('2026-11-02T20:45:00+08:00')));
+    let polls = 0;
+    const world = new WeatherWorld({
+      cfg: { ...BASE_CFG, provider: 'nmc', alertPush: true, alertEvery: 2 },
+      timezone: 'Asia/Shanghai',
+      fetchSnapshot: async () => makeSnapshot({ alerts: [alert()] }),
+      fetchAlerts: async () => {
+        polls += 1;
+        return { alerts: polls >= 2 ? [alert({ level: '橙色' })] : [alert()], providerName: '中央气象台' };
+      },
+    });
+    const host = new FakeHost();
+    await world.start(host);
+    await vi.advanceTimersByTimeAsync(60_000);
+    // 启动那一轮已经投递过这条预警，间隔还没到，也没有变化。
+    expect(polls).toBe(0);
+    expect(host.events.filter((event) => event.type === 'weather.alert')).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(polls).toBe(1);
+    expect(host.events.filter((event) => event.type === 'weather.alert')).toHaveLength(1);
+
+    // 等级变了，立即投递，并标成即时通知。
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(polls).toBe(2);
+    const alerts = host.events.filter((event) => event.type === 'weather.alert');
+    expect(alerts).toHaveLength(2);
+    expect(alerts[1].text).toContain('橙色');
+    expect(alerts[1].meta).toMatchObject({ instant: true });
+    const index = host.events.indexOf(alerts[1]);
+    expect(host.pushOpts[index]?.trigger).toBe('flush');
+    await world.stop();
+  });
+
+  it('数据源不提供预警时即时通知不取数', async () => {
+    vi.setSystemTime(new Date(Date.parse('2026-11-02T20:45:00+08:00')));
+    let polls = 0;
+    const world = new WeatherWorld({
+      cfg: { ...BASE_CFG, provider: 'openmeteo', alertPush: true, alertEvery: 1 },
+      timezone: 'Asia/Shanghai',
+      fetchSnapshot: async () => makeSnapshot(),
+      fetchAlerts: async () => {
+        polls += 1;
+        return { alerts: [], providerName: 'Open-Meteo' };
+      },
+    });
+    const host = new FakeHost();
+    await world.start(host);
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    expect(polls).toBe(0);
+    expect(host.warnings.join(' | ')).toContain('不提供天气预警');
+    await world.stop();
+  });
+
   it('面板能读到每晚推送与下次取数时间', async () => {
     const cfg: WeatherConfigSection = { ...BASE_CFG, nightlyPush: true, nightlyPushTime: '21:15' };
     const world = new WeatherWorld({

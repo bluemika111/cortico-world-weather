@@ -29,6 +29,8 @@ interface State {
   showForecast: boolean;
   showAlerts: boolean;
   coerced?: boolean;
+  alertPush?: boolean;
+  alertEvery?: number;
   nowDetail?: string;
   forecastDetail?: string;
   horizon1h?: boolean;
@@ -101,6 +103,8 @@ const GROUP_OF: Record<string, string> = {
   horizon24h: 'world:weather.forecast',
   horizon48h: 'world:weather.forecast',
   showAlerts: 'world:weather.alerts',
+  alertPush: 'world:weather.alerts',
+  alertEvery: 'world:weather.alerts',
   requestEvery: 'world:weather.schedule',
   nightlyPush: 'world:weather.schedule',
   nightlyPushTime: 'world:weather.schedule',
@@ -133,6 +137,9 @@ const PROVIDER_NAMES: Record<string, { zh: string; en: string }> = {
   pirate: { zh: 'Pirate Weather', en: 'Pirate Weather' },
 };
 
+// 中国气象数据网只有观测资料，Open-Meteo 没有预警端点。
+const providerHasAlerts = (id: string): boolean => id !== 'cma' && id !== 'openmeteo';
+
 const TEXT = {
   zh: {
     loading: '正在读取当前设置…',
@@ -148,6 +155,13 @@ const TEXT = {
     forecastDesc: '未来 1/6/12/24/48 小时里已开启的时次；关掉后不投递，weather_forecast 工具也会收起。',
     alertsTitle: '天气预警',
     alertsDesc: '生效中的预警，等级统一为中央气象台体系；只在新增、解除或等级变化时投递。',
+    instant: '即时通知：单独按分钟查一次预警',
+    instantTitle: '打开后按下面的分钟数单独请求预警，比取数时次勤得多；有新增、解除或等级变化时立即投递。',
+    instantEvery: '即时通知间隔（分钟）',
+    instantOn: (minutes: number) => `每 ${minutes} 分钟单独查一次预警；有变化立即投递。`,
+    instantOff: '打开后会按设定的分钟数单独查预警，比整轮取数更及时。',
+    instantUnsupported: '该数据源不提供天气预警，「即时通知」不可用。',
+    instantBadEvery: '间隔要写成 1–60 的整数分钟。',
     scheduleTitle: '推送与取数',
     scheduleDesc: '取数排在本地凌晨 00:00 起算的整点时次；每晚推送一天一次。',
     every: '请求间隔（小时）',
@@ -235,6 +249,13 @@ const TEXT = {
     forecastDesc: 'The enabled 1/6/12/24/48-hour horizons; turning it off stops delivery and drops the weather_forecast tool.',
     alertsTitle: 'Weather alerts',
     alertsDesc: 'Active alerts normalized to the CMA levels; delivered only when they appear, clear or change level.',
+    instant: 'Instant notifications: check alerts every few minutes',
+    instantTitle: 'When on, alerts are requested separately every few minutes, far more often than the fetch slots; anything new, cleared or re-levelled is delivered at once.',
+    instantEvery: 'Instant notification interval (minutes)',
+    instantOn: (minutes: number) => `Checks alerts every ${minutes} minutes; delivered at once when they change.`,
+    instantOff: 'When on, alerts are checked separately, sooner than the regular fetch.',
+    instantUnsupported: 'This provider has no weather alerts, so instant notifications are unavailable.',
+    instantBadEvery: 'The interval must be a whole number of minutes from 1 to 60.',
     scheduleTitle: 'Push and fetch',
     scheduleDesc: 'Fetches sit on slots counted from local midnight; the nightly push runs once a day.',
     every: 'Refresh interval (hours)',
@@ -390,6 +411,14 @@ export const settingsPanel: WebUiPanel = {
       }
       const nothingToSay = !boxes.showForecast?.checked && !boxes.showAlerts?.checked;
       nightlyNote.textContent = nightlyBox.checked && nothingToSay ? S.nightlyBlocked : S.nightlyTitle;
+      const supported = providerHasAlerts(state.provider);
+      instantBox.input.disabled = !supported;
+      instantEvery.disabled = !supported || !instantBox.checked;
+      instantNote.textContent = !supported
+        ? S.instantUnsupported
+        : instantBox.checked
+          ? S.instantOn(state.alertEvery ?? 5)
+          : S.instantOff;
     };
 
     const persist = async (key: SectionKey, checked: boolean) => {
@@ -426,6 +455,37 @@ export const settingsPanel: WebUiPanel = {
     nowCard.body.append(boxes.showNow.el);
     forecastCard.body.append(boxes.showForecast.el);
     alertsCard.body.append(boxes.showAlerts.el);
+
+    // 「即时通知」：按分钟单独拉预警；数据源不提供预警时禁用。
+    const instantBox = ctx.ui.checkbox(S.instant, {
+      checked: state.alertPush === true,
+      title: S.instantTitle,
+      onChange: async (checked) => {
+        beginSave();
+        if (!(await writeConfig('alertPush', checked))) instantBox.setChecked(!checked);
+        updateDisabled();
+      },
+    });
+    const instantEvery = ctx.ui.input({
+      type: 'number',
+      value: String(state.alertEvery ?? 5),
+      onChange: async (value) => {
+        const minutes = Number(value);
+        if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) {
+          status.textContent = S.instantBadEvery;
+          status.classList.add('bad');
+          instantEvery.value = String(state.alertEvery ?? 5);
+          return;
+        }
+        if (minutes === state.alertEvery) return;
+        beginSave();
+        if (!(await writeConfig('alertEvery', minutes))) instantEvery.value = String(state.alertEvery ?? 5);
+      },
+    });
+    instantEvery.min = '1';
+    instantEvery.max = '60';
+    const instantNote = ctx.ui.msgline('');
+    alertsCard.body.append(instantBox.el, ctx.ui.field(S.instantEvery, instantEvery), instantNote);
 
     // 详略只决定投递事件的正文长度；工具回执始终写全要素。
     const detailSelects = {} as Record<DetailKey, HTMLSelectElement>;
@@ -593,6 +653,8 @@ export const settingsPanel: WebUiPanel = {
         if (detailSelects[key].value !== value) detailSelects[key].value = value;
       }
       if (nightlyBox.checked !== (next.nightlyPush === true)) nightlyBox.setChecked(next.nightlyPush === true);
+      if (instantBox.checked !== (next.alertPush === true)) instantBox.setChecked(next.alertPush === true);
+      if (document.activeElement !== instantEvery) instantEvery.value = String(next.alertEvery ?? 5);
       if (document.activeElement !== nightlyTime) nightlyTime.value = next.nightlyPushTime ?? '20:00';
       if (document.activeElement !== intervalInput) intervalInput.value = String(next.interval);
       updateDisabled();

@@ -102,6 +102,16 @@ export interface WeatherSnapshot {
   alertsNote?: string;
 }
 
+/** 「预警」事件的正文只需要这些字段：整份快照或只拉预警的结果都能套进去。 */
+export interface AlertView {
+  alerts: WeatherAlert[];
+  alertsNote?: string;
+  providerName: string;
+  timezone: string;
+  location: WeatherLocation;
+  capabilities: { alerts: boolean };
+}
+
 /** 三项开关归一化后的结果；全关时自动保留「现在天气」。 */
 export interface WeatherSections {
   now: boolean;

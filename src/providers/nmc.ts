@@ -246,6 +246,49 @@ async function fetchAlerts(
   return { alerts: merged, ...(note ? { note } : {}) };
 }
 
+/** 只拉预警：给「即时通知」用，不取实况与预报。 */
+export async function fetchNmcAlerts(req: ProviderRequest): Promise<{ alerts: WeatherAlert[]; note?: string }> {
+  const provinceName = req.cfg.province;
+  if (!provinceName) return { alerts: [], note: '没有配置省份，取不到中央气象台的预警列表。' };
+
+  let candidates: unknown[] = [];
+  let note: string | undefined;
+  try {
+    const payload = await req.fetchJson<Json>(
+      `${BASE}/rest/findAlarm?pageNo=1&pageSize=50&signaltype=&signallevel=&province=${encodeURIComponent(provinceName)}`,
+      { headers: NMC_HEADERS },
+    );
+    const data = asRecord(payload.data) ?? {};
+    const page = asRecord(data.page) ?? {};
+    candidates = [...asArray(page.list), ...asArray(data.provinceAlarms)];
+  } catch {
+    note = '中央气象台的预警列表暂时取不到。';
+  }
+
+  const cityCore = stripAdminSuffix(req.cfg.city);
+  const provinceCore = stripAdminSuffix(provinceName);
+  const list: WeatherAlert[] = [];
+  for (const item of candidates) {
+    const o = asRecord(item);
+    const title = text(o?.title);
+    if (!title || !alertMatchesLocation(title, cityCore, provinceCore, [cityCore])) continue;
+    const alert = makeAlert({
+      id: text(o?.alertid),
+      title,
+      issuedAt: text(o?.issuetime),
+      url: absoluteNmcUrl(o?.url),
+      timezone: req.timezone,
+    });
+    if (alert) list.push(alert);
+  }
+
+  const merged = sortAlerts(dedupeAlerts(list));
+  if (merged.length > MAX_ALERTS) {
+    return { alerts: merged.slice(0, MAX_ALERTS), note: note ?? `生效预警较多，只列前 ${MAX_ALERTS} 条。` };
+  }
+  return { alerts: merged, ...(note ? { note } : {}) };
+}
+
 export async function fetchNmc(req: ProviderRequest): Promise<WeatherSnapshot> {
   const station = await resolveStation(req);
   const payload = await req.fetchJson<Json>(`${BASE}/rest/weather?stationid=${encodeURIComponent(station.code)}`, {

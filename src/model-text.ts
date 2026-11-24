@@ -1,5 +1,6 @@
 /** 交给模型的事件正文与工具回执：只写数据源能确认的事实。 */
 import type {
+  AlertView,
   DailyPoint,
   DetailMode,
   HorizonHours,
@@ -22,7 +23,7 @@ function quoted(text: string, limit = 120): string {
   return `「${flat(text, limit)}」`;
 }
 
-function place(snapshot: WeatherSnapshot): string {
+function place(snapshot: Pick<WeatherSnapshot, 'location'>): string {
   const name = snapshot.location.city || snapshot.location.province || '当前位置';
   // 地名可能来自数据源的字段，同样只保留压平后的短文本。
   return flat(name, 40);
@@ -158,7 +159,7 @@ export function renderForecast(
   return lines.join('\n');
 }
 
-export function renderAlerts(snapshot: WeatherSnapshot): string {
+export function renderAlerts(snapshot: AlertView): string {
   const city = place(snapshot);
   if (!snapshot.capabilities.alerts) {
     const note = snapshot.alertsNote ?? `${snapshot.providerName} 不提供天气预警。`;
