@@ -206,8 +206,15 @@ export class WeatherWorld implements World {
           id: 'settings',
           title: zh ? '天气开关' : 'Weather switches',
           description: zh
-            ? '现在天气、未来天气、天气预警至少保留一项；未来的五个时次至少保留一个。详略与时次只作用于主动投递的事件。'
-            : 'Current, forecast and alerts: at least one stays on; at least one forecast horizon stays on. Detail level and horizons apply to delivered events.',
+            ? '现在天气、天气预报、天气预警各一张卡片，至少保留一项；未来的五个时次至少保留一个。详略与时次只作用于主动投递的事件。'
+            : 'Current, forecast and alerts each have their own card, at least one stays on; at least one forecast horizon stays on. Detail level and horizons apply to delivered events.',
+        },
+        {
+          id: 'source',
+          title: zh ? '数据源和推送地区' : 'Provider and region',
+          description: zh
+            ? '选数据源，填它需要的省市与凭证；区县查不到时有的数据源会回退到所属地级市。'
+            : 'Pick a provider and fill the province/city and credentials it needs; providers that only know prefecture-level cities fall back.',
         },
       ],
       invoke: (panel, method) => this.invokePanel(panel, method),
@@ -224,9 +231,9 @@ export class WeatherWorld implements World {
     };
   }
 
-  /** 「天气开关」面板的数据接口；开关仍由面板通过 setConfig 写回。 */
+  /** 两个面板的数据接口；开关与凭证仍由面板通过 setConfig 写回。 */
   private async invokePanel(panel: string, method: string): Promise<unknown> {
-    if (panel !== 'settings') throw new Error(`未知面板：${panel}`);
+    if (panel !== 'settings' && panel !== 'source') throw new Error(`未知面板：${panel}`);
     if (method === 'state') {
       const cfg = this.cfg;
       const sections = normalizeSections(cfg);

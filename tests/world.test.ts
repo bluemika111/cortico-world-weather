@@ -311,7 +311,10 @@ describe('Weather World', () => {
   it('面板状态反映有效开关与强制恢复', async () => {
     const world = makeWorld({ showNow: false, showForecast: false, showAlerts: false }, [makeSnapshot()]);
     const webUi = world.webUi!('zh');
-    expect(webUi.panels?.map((panel) => panel.id)).toEqual(['settings']);
+    expect(webUi.panels?.map((panel) => panel.id)).toEqual(['settings', 'source']);
+    expect(webUi.panels?.map((panel) => panel.title)).toContain('数据源和推送地区');
+    // 两个面板都能取到同一份状态；数据源页只用它回显。
+    expect(await webUi.invoke!('source', 'state', [])).toMatchObject({ provider: 'openmeteo', interval: 6 });
     const state = await webUi.invoke!('settings', 'state', []);
     expect(state).toMatchObject({
       showNow: true,

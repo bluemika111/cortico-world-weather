@@ -1,16 +1,14 @@
 /**
- * 「天气」面板，两页标签：
- * 第一页「天气开关」：现在天气、天气预报、天气预警三张独立卡片，外加推送与取数（请求间隔、每晚推送）；
- * 第二页「数据源和推送地区」：数据源、省市与经纬度、凭证。
- * 三项开关至少保留一项，只剩最后一项时那一项不能关；未来的五个时次同理。
- * 下方展示上一次成功取到的数据，并可手动刷新一次。
+ * 「天气」的两个面板，在 World 页各占一个页签：
+ * 「天气开关」（settings）：现在天气、天气预报、天气预警三张独立卡片，外加推送与取数（请求间隔、每晚推送），
+ * 下方展示上一次成功取到的数据并可手动刷新一次；三项开关至少保留一项，只剩最后一项时那一项不能关。
+ * 「数据源和推送地区」（source）：数据源、省市与经纬度、凭证。
  */
 import type { WebUiCheckbox, WebUiPanel, WebUiPanelContext } from 'cortico/web/shared/client-panel.ts';
 
 type SectionKey = 'showNow' | 'showForecast' | 'showAlerts';
 type HorizonKey = 'horizon1h' | 'horizon6h' | 'horizon12h' | 'horizon24h' | 'horizon48h';
 type DetailKey = 'nowDetail' | 'forecastDetail';
-type TabKey = 'switches' | 'source';
 type TextKey =
   | 'province'
   | 'city'
@@ -137,8 +135,6 @@ const PROVIDER_NAMES: Record<string, { zh: string; en: string }> = {
 
 const TEXT = {
   zh: {
-    tabSwitches: '天气开关',
-    tabSource: '数据源和推送地区',
     loading: '正在读取当前设置…',
     ready: '设置已读取。',
     failed: '读取失败',
@@ -226,8 +222,6 @@ const TEXT = {
     refreshFailed: '刷新失败',
   },
   en: {
-    tabSwitches: 'Switches',
-    tabSource: 'Provider and region',
     loading: 'Reading current settings…',
     ready: 'Settings loaded.',
     failed: 'Failed to read',
@@ -317,28 +311,12 @@ const TEXT = {
   },
 } as const;
 
+/** 只负责第一页：三张开关卡片 + 推送与取数 + 上一次获取。 */
 export const settingsPanel: WebUiPanel = {
   mount: async (ctx: WebUiPanelContext) => {
     const S = ctx.language === 'en' ? TEXT.en : TEXT.zh;
     const status = ctx.ui.msgline(S.loading);
-    const switchesPage = ctx.ui.h('div');
-    const sourcePage = ctx.ui.h('div');
-    const showTab = (tab: TabKey): void => {
-      switchesPage.hidden = tab !== 'switches';
-      sourcePage.hidden = tab !== 'source';
-    };
-    const tabs = ctx.ui.segmented(
-      [
-        { value: 'switches', label: S.tabSwitches },
-        { value: 'source', label: S.tabSource },
-      ],
-      {
-        value: 'switches',
-        onSelect: (value) => showTab(value as TabKey),
-      },
-    );
-    showTab('switches');
-    ctx.root.append(status, tabs.el, switchesPage, sourcePage);
+    ctx.root.append(status);
 
     const lastCard = ctx.ui.sheet({ title: S.lastTitle, desc: S.lastDesc });
     const refreshButton = ctx.ui.button(S.refresh, { variant: 'primary' });
@@ -385,14 +363,21 @@ export const settingsPanel: WebUiPanel = {
       status.textContent = S.saving;
     };
 
-    // ---- 第一页：现在天气 / 天气预报 / 天气预警 ----
     const boxes = {} as Record<SectionKey, WebUiCheckbox>;
     const blocked = (key: SectionKey): boolean => !KEYS.some((other) => other !== key && boxes[other]?.checked);
     const horizonBoxes = {} as Record<HorizonKey, WebUiCheckbox>;
     const blockedHorizon = (key: HorizonKey): boolean =>
       !HORIZON_KEYS.some((other) => other !== key && horizonBoxes[other]?.checked);
-    let nightlyBox: WebUiCheckbox | undefined;
-    let nightlyNote: HTMLDivElement | undefined;
+    const nightlyBox = ctx.ui.checkbox(S.nightly, {
+      checked: state.nightlyPush === true,
+      title: S.nightlyTitle,
+      onChange: async (checked) => {
+        beginSave();
+        if (!(await writeConfig('nightlyPush', checked))) nightlyBox.setChecked(!checked);
+        updateDisabled();
+      },
+    });
+    const nightlyNote = ctx.ui.msgline(S.nightlyTitle);
 
     const updateDisabled = () => {
       for (const key of KEYS) {
@@ -403,10 +388,8 @@ export const settingsPanel: WebUiPanel = {
         const box = horizonBoxes[key];
         if (box) box.input.disabled = box.checked && blockedHorizon(key);
       }
-      if (nightlyBox && nightlyNote) {
-        const nothingToSay = !boxes.showForecast?.checked && !boxes.showAlerts?.checked;
-        nightlyNote.textContent = nightlyBox.checked && nothingToSay ? S.nightlyBlocked : S.nightlyTitle;
-      }
+      const nothingToSay = !boxes.showForecast?.checked && !boxes.showAlerts?.checked;
+      nightlyNote.textContent = nightlyBox.checked && nothingToSay ? S.nightlyBlocked : S.nightlyTitle;
     };
 
     const persist = async (key: SectionKey, checked: boolean) => {
@@ -426,7 +409,7 @@ export const settingsPanel: WebUiPanel = {
     const forecastCard = ctx.ui.sheet({ title: S.forecastTitle, desc: S.forecastDesc });
     const alertsCard = ctx.ui.sheet({ title: S.alertsTitle, desc: S.alertsDesc });
     const scheduleCard = ctx.ui.sheet({ title: S.scheduleTitle, desc: S.scheduleDesc });
-    switchesPage.append(nowCard.el, forecastCard.el, alertsCard.el, scheduleCard.el);
+    ctx.root.append(nowCard.el, forecastCard.el, alertsCard.el, scheduleCard.el);
 
     boxes.showNow = ctx.ui.checkbox(S.labels.showNow, {
       checked: state.showNow,
@@ -490,7 +473,6 @@ export const settingsPanel: WebUiPanel = {
       forecastCard.body.append(box.el);
     }
 
-    // ---- 第一页：推送与取数 ----
     const nextFetchLine = ctx.ui.msgline('');
     const renderNextFetch = (next: State): void => {
       nextFetchLine.textContent = next.nextFetchAt ? `${S.nextFetch}: ${next.nextFetchAt}` : '';
@@ -535,29 +517,143 @@ export const settingsPanel: WebUiPanel = {
         if (!(await writeConfig('nightlyPushTime', text))) nightlyTime.value = state.nightlyPushTime ?? '20:00';
       },
     });
-    const nightlyCheckbox = ctx.ui.checkbox(S.nightly, {
-      checked: state.nightlyPush === true,
-      title: S.nightlyTitle,
-      onChange: async (checked) => {
-        beginSave();
-        if (!(await writeConfig('nightlyPush', checked))) nightlyCheckbox.setChecked(!checked);
-        updateDisabled();
-      },
-    });
-    nightlyBox = nightlyCheckbox;
-    nightlyNote = ctx.ui.msgline(S.nightlyTitle);
-    scheduleCard.body.append(nightlyCheckbox.el, ctx.ui.field(S.nightlyTime, nightlyTime), nightlyNote);
+    scheduleCard.body.append(nightlyBox.el, ctx.ui.field(S.nightlyTime, nightlyTime), nightlyNote);
 
     updateDisabled();
 
-    // ---- 第二页：数据源和推送地区 ----
-    const providerName = (id: string): string =>
-      PROVIDER_NAMES[id]?.[ctx.language === 'en' ? 'en' : 'zh'] ?? id;
+    const renderPreview = (preview: Preview) => {
+      lastMeta.classList.remove('bad');
+      if (!preview.available) {
+        lastBody.textContent = '';
+        lastMeta.textContent = preview.error ? `${S.lastError}: ${preview.error}` : S.lastEmpty;
+        if (preview.error) lastMeta.classList.add('bad');
+        return;
+      }
+      const meta = [
+        `${S.lastFetched}: ${preview.fetchedAt ?? '-'}`,
+        `${S.provider}: ${preview.provider}`,
+        `${S.location}: ${preview.location}`,
+      ];
+      if (preview.coordinates) meta.push(`${S.coordinates}: ${preview.coordinates}`);
+      if (preview.error) meta.push(`${S.lastError}: ${preview.error}`);
+      lastMeta.textContent = meta.join(' · ');
+      lastMeta.classList.toggle('bad', Boolean(preview.error));
+      lastBody.textContent = [preview.now, preview.forecast, preview.alerts]
+        .filter((value): value is string => Boolean(value))
+        .join('\n\n');
+    };
 
+    async function loadPreview(): Promise<void> {
+      try {
+        renderPreview(await ctx.invoke<Preview>('preview'));
+      } catch (error) {
+        lastMeta.textContent = `${S.failed}: ${String(error)}`;
+        lastMeta.classList.add('bad');
+      }
+    }
+
+    const refresh = async () => {
+      refreshButton.disabled = true;
+      lastMeta.classList.remove('bad');
+      lastMeta.textContent = S.refreshing;
+      try {
+        renderPreview(await ctx.invoke<Preview>('refresh'));
+        status.classList.remove('bad');
+        status.textContent = S.saved;
+      } catch (error) {
+        lastMeta.textContent = `${S.refreshFailed}: ${String(error)}`;
+        lastMeta.classList.add('bad');
+      } finally {
+        refreshButton.disabled = false;
+      }
+    };
+
+    refreshButton.addEventListener('click', () => void refresh(), { signal: ctx.signal });
+
+    // 配置页或另一页改了详略/时次/间隔时，同步卡片与顶部徽标。
+    const applyState = (next: State) => {
+      const changed =
+        next.provider !== state.provider ||
+        next.location !== state.location ||
+        next.interval !== state.interval ||
+        next.nightlyPush !== state.nightlyPush ||
+        next.nightlyPushTime !== state.nightlyPushTime ||
+        detailValue('nowDetail', next) !== detailValue('nowDetail', state) ||
+        detailValue('forecastDetail', next) !== detailValue('forecastDetail', state) ||
+        (next.horizonHours ?? []).join(',') !== (state.horizonHours ?? []).join(',');
+      state = next;
+      for (const key of KEYS) {
+        if (boxes[key].checked !== next[key]) boxes[key].setChecked(next[key]);
+      }
+      for (const key of HORIZON_KEYS) {
+        if (horizonBoxes[key].checked !== (next[key] === true)) horizonBoxes[key].setChecked(next[key] === true);
+      }
+      for (const key of DETAIL_KEYS) {
+        const value = detailValue(key, next);
+        if (detailSelects[key].value !== value) detailSelects[key].value = value;
+      }
+      if (nightlyBox.checked !== (next.nightlyPush === true)) nightlyBox.setChecked(next.nightlyPush === true);
+      if (document.activeElement !== nightlyTime) nightlyTime.value = next.nightlyPushTime ?? '20:00';
+      if (document.activeElement !== intervalInput) intervalInput.value = String(next.interval);
+      updateDisabled();
+      renderNextFetch(next);
+      if (changed) void ctx.refresh();
+    };
+    const syncState = async () => {
+      try {
+        applyState(await ctx.invoke<State>('state'));
+      } catch {
+        // 轮询失败不覆盖面板上已有的数据。
+      }
+    };
+
+    void loadPreview();
+    ctx.interval(() => void syncState(), 5_000);
+    ctx.interval(() => void loadPreview(), 15_000);
+  },
+};
+
+/** 只负责第二页：数据源、推送地区与凭证。 */
+export const sourcePanel: WebUiPanel = {
+  mount: async (ctx: WebUiPanelContext) => {
+    const S = ctx.language === 'en' ? TEXT.en : TEXT.zh;
+    const status = ctx.ui.msgline(S.loading);
     const sourceCard = ctx.ui.sheet({ title: S.sourceTitle, desc: S.sourceDesc });
     const regionCard = ctx.ui.sheet({ title: S.regionTitle, desc: S.regionDesc });
     const credsCard = ctx.ui.foldSheet('weather-credentials', { title: S.credsTitle, desc: S.credsDesc });
-    sourcePage.append(sourceCard.el, regionCard.el, credsCard.el);
+    ctx.root.append(status, sourceCard.el, regionCard.el, credsCard.el);
+
+    let state: State;
+    try {
+      state = await ctx.invoke<State>('state');
+    } catch (error) {
+      status.textContent = `${S.failed}: ${String(error)}`;
+      status.classList.add('bad');
+      return;
+    }
+    status.textContent = S.ready;
+    status.classList.remove('bad');
+
+    const writeConfig = async (key: string, value: string | number | boolean): Promise<boolean> => {
+      try {
+        await ctx.setConfig(GROUP_OF[key] ?? 'world:weather', { [`worlds.weather.${key}`]: value });
+        status.classList.remove('bad');
+        status.textContent = S.saved;
+        void ctx.refresh();
+        return true;
+      } catch (error) {
+        status.textContent = `${S.failed}: ${String(error)}`;
+        status.classList.add('bad');
+        return false;
+      }
+    };
+    const beginSave = (): void => {
+      status.classList.remove('bad');
+      status.textContent = S.saving;
+    };
+
+    const providerName = (id: string): string =>
+      PROVIDER_NAMES[id]?.[ctx.language === 'en' ? 'en' : 'zh'] ?? id;
 
     const providerSelect = ctx.ui.select({
       value: state.provider,
@@ -633,82 +729,9 @@ export const settingsPanel: WebUiPanel = {
 
     for (const key of CRED_KEYS) textField(credsCard.body, key, S.credLabels[key]);
 
-    const renderPreview = (preview: Preview) => {
-      lastMeta.classList.remove('bad');
-      if (!preview.available) {
-        lastBody.textContent = '';
-        lastMeta.textContent = preview.error ? `${S.lastError}: ${preview.error}` : S.lastEmpty;
-        if (preview.error) lastMeta.classList.add('bad');
-        return;
-      }
-      const meta = [
-        `${S.lastFetched}: ${preview.fetchedAt ?? '-'}`,
-        `${S.provider}: ${preview.provider}`,
-        `${S.location}: ${preview.location}`,
-      ];
-      if (preview.coordinates) meta.push(`${S.coordinates}: ${preview.coordinates}`);
-      if (preview.error) meta.push(`${S.lastError}: ${preview.error}`);
-      lastMeta.textContent = meta.join(' · ');
-      lastMeta.classList.toggle('bad', Boolean(preview.error));
-      lastBody.textContent = [preview.now, preview.forecast, preview.alerts]
-        .filter((value): value is string => Boolean(value))
-        .join('\n\n');
-    };
-
-    async function loadPreview(): Promise<void> {
-      try {
-        renderPreview(await ctx.invoke<Preview>('preview'));
-      } catch (error) {
-        lastMeta.textContent = `${S.failed}: ${String(error)}`;
-        lastMeta.classList.add('bad');
-      }
-    }
-
-    const refresh = async () => {
-      refreshButton.disabled = true;
-      lastMeta.classList.remove('bad');
-      lastMeta.textContent = S.refreshing;
-      try {
-        renderPreview(await ctx.invoke<Preview>('refresh'));
-        status.classList.remove('bad');
-        status.textContent = S.saved;
-      } catch (error) {
-        lastMeta.textContent = `${S.refreshFailed}: ${String(error)}`;
-        lastMeta.classList.add('bad');
-      } finally {
-        refreshButton.disabled = false;
-      }
-    };
-
-    refreshButton.addEventListener('click', () => void refresh(), { signal: ctx.signal });
-
-    // 配置页里换了数据源/位置/间隔/详略/时次时，同步面板与页面顶部的徽标。
+    // 面板打开着的时候，可能有人在配置页改了省市或经纬度。
     const applyState = (next: State) => {
-      const changed =
-        next.provider !== state.provider ||
-        next.location !== state.location ||
-        next.interval !== state.interval ||
-        next.nightlyPush !== state.nightlyPush ||
-        next.nightlyPushTime !== state.nightlyPushTime ||
-        detailValue('nowDetail', next) !== detailValue('nowDetail', state) ||
-        detailValue('forecastDetail', next) !== detailValue('forecastDetail', state) ||
-        (next.horizonHours ?? []).join(',') !== (state.horizonHours ?? []).join(',');
       state = next;
-      for (const key of KEYS) {
-        if (boxes[key].checked !== next[key]) boxes[key].setChecked(next[key]);
-      }
-      for (const key of HORIZON_KEYS) {
-        if (horizonBoxes[key].checked !== (next[key] === true)) horizonBoxes[key].setChecked(next[key] === true);
-      }
-      for (const key of DETAIL_KEYS) {
-        const value = detailValue(key, next);
-        if (detailSelects[key].value !== value) detailSelects[key].value = value;
-      }
-      if (nightlyBox && nightlyBox.checked !== (next.nightlyPush === true)) {
-        nightlyBox.setChecked(next.nightlyPush === true);
-      }
-      if (document.activeElement !== nightlyTime) nightlyTime.value = next.nightlyPushTime ?? '20:00';
-      if (document.activeElement !== intervalInput) intervalInput.value = String(next.interval);
       if (document.activeElement !== providerSelect) providerSelect.value = next.provider;
       if (geocodeBox.checked !== (next.autoGeocode === true)) geocodeBox.setChecked(next.autoGeocode === true);
       if (document.activeElement !== latitudeInput) latitudeInput.value = String(next.latitude ?? '');
@@ -717,22 +740,16 @@ export const settingsPanel: WebUiPanel = {
         const input = textInputs[key];
         if (input && document.activeElement !== input) input.value = String(next[key] ?? '');
       }
-      updateDisabled();
-      renderNextFetch(next);
-      if (changed) void ctx.refresh();
     };
-    const syncState = async () => {
-      try {
-        applyState(await ctx.invoke<State>('state'));
-      } catch {
-        // 轮询失败不覆盖面板上已有的数据。
-      }
-    };
-
-    void loadPreview();
-    ctx.interval(() => void syncState(), 5_000);
-    ctx.interval(() => void loadPreview(), 15_000);
+    ctx.interval(() => {
+      void ctx
+        .invoke<State>('state')
+        .then(applyState)
+        .catch(() => {
+          // 轮询失败不覆盖面板上已有的值。
+        });
+    }, 5_000);
   },
 };
 
-export default { panels: { settings: settingsPanel } };
+export default { panels: { settings: settingsPanel, source: sourcePanel } };
