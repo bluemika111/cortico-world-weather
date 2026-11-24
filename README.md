@@ -43,7 +43,7 @@ WEATHER_PIRATE_KEY=
 
 ## 配置
 
-配置组在 World 页的「天气」下（`world:weather`）。
+配置在 World 页的「天气」下，按用途拆成六组：`world:weather`（数据源和推送地区）、`world:weather.credentials`（数据源凭证）、`world:weather.now`（现在天气）、`world:weather.forecast`（天气预报）、`world:weather.alerts`（天气预警）、`world:weather.schedule`（推送与取数）。面板写配置时按字段所属的组提交，schema 之外的键会被服务端忽略。
 
 | 键 | 默认 | 说明 |
 |---|---|---|
@@ -67,15 +67,17 @@ WEATHER_PIRATE_KEY=
 | `qweatherKey` | 空 | 和风天气。 |
 | `pirateWeatherKey` | 空 | Pirate Weather。 |
 
-### 开关、详略与时次
+### 面板：开关与数据源两页
 
-- World 页有一块「天气开关」面板：三项里只剩最后一项时那一项直接禁用，五个时次里只剩最后一个时也一样，点不动。
+- World 页的「天气」面板顶部是两页标签：「天气开关」与「数据源和推送地区」。
+- 开关页里现在天气、天气预报、天气预警各占一张卡片，各带自己的开关与选项：现在天气有详略下拉，天气预报有详略下拉和五个时次开关，天气预警只有开关。三项里只剩最后一项时那一项直接禁用，五个时次里只剩最后一个时也一样，点不动。
 - 如果通过配置表单把三项都关掉，运行时自动恢复「现在天气」；五个时次都关掉时自动保留「24 小时后」。面板会显示这次是强制恢复的。
 - 详略下拉只管主动投递的事件；`weather_now`、`weather_forecast` 的回执把要素写全，但 `weather_forecast` 只返回还开着的时次。
 - 工具列表跟着三项开关走：关掉的项不再暴露对应工具。
+- 开关页还有「推送与取数」卡片：「请求间隔」可以直接改（1–48 小时，从本地凌晨 00:00 起算，改完立即重排），旁边显示下次取数时间；下面是每晚推送的开关与时刻输入框（不属于「至少保留一项」的三项，随时可关），「天气预报」和「天气预警」都关着时会说明今晚没有内容可投递。
+- 数据源页可以改数据源、省 / 市、自动解析经纬度与手填经纬度、中央气象台城市代码、和风天气 API Host；凭证收在折叠卡里，只有被选中的数据源需要填。
 - 面板下方显示「上一次获取」的实况、未来与预警正文、获取时间和经纬度，并提供「刷新一次」按钮；展示用的是当前详略与时次，也不会重复请求互联网。
-- 面板每 5 秒同步一次配置；在配置表单里换了数据源/位置/间隔/详略/时次后，页面顶部的徽标会跟着更新。
-- 同一块面板还有「每晚推送」开关与推送时刻输入框（不属于「至少保留一项」的三项，随时可关）；「未来天气」和「天气预警」都关着时，这一组会直接说明今晚没有内容可投递。页面顶部的徽标显示取数时次（`00:00 起每 N 小时`）、详略、已开启的时次和每晚推送时刻或「关闭」。
+- 面板每 5 秒同步一次配置；改了数据源/位置/间隔/详略/时次后，页面顶部的徽标会跟着更新。徽标显示取数时次（`00:00 起每 N 小时`）、详略、已开启的时次和每晚推送时刻或「关闭」。
 
 ### 请求节奏
 
@@ -149,7 +151,7 @@ WEATHER_PIRATE_KEY=
 cd cortico-world-weather
 corepack pnpm install
 corepack pnpm run build          # 面板产物 dist/webui.js
-corepack pnpm exec vitest run    # 91 个用例
+corepack pnpm exec vitest run    # 92 个用例
 corepack pnpm exec tsc --noEmit
 corepack pnpm exec tsc -p tsconfig.web.json --noEmit
 corepack pnpm run describe       # 重新生成 describe.json
@@ -167,7 +169,7 @@ corepack pnpm exec tsx scripts/extension-check.ts "<扩展目录>/cortico-world-
 | 文件 | 内容 |
 |---|---|
 | `src/definition.ts` | `WorldDefinition`：id、默认配置、前置检查、数据源下拉、工具与事件自描述。 |
-| `src/config.ts` | `worlds.weather.*` 扁平配置、配置组、开关/详略/时次归一化、文本项首尾空白清理。 |
+| `src/config.ts` | `worlds.weather.*` 扁平配置、拆成六组的配置组、开关/详略/时次归一化、文本项首尾空白清理。 |
 | `src/credentials.ts` | 凭证解析（配置优先、`.env` 兜底）、激活前检查、注册提示。 |
 | `src/world.ts` | 按时次轮询、每晚推送、缓存、事件按外部来源投递/撤回、预警去重、工具、面板数据接口。 |
 | `src/providers/` | 七个适配器；`shared.ts` 放名称、预警字段别名、AQI。 |
@@ -175,13 +177,13 @@ corepack pnpm exec tsx scripts/extension-check.ts "<扩展目录>/cortico-world-
 | `src/geocode.ts` | 按省市解析经纬度、24 小时缓存、解析失败提示。 |
 | `src/location.ts` | 时区换算、00:00 起算的时次、指定时刻、省市/区县名称展开、数字/缺测值解析。 |
 | `src/model-text.ts` | 事件正文（含次日天气）与工具回执：简略/详细两种写法，数据源写的文本压平限长。 |
-| `src/webui/client.ts` | 「天气开关」面板：三项开关、两个详略下拉、五个时次开关、每晚推送组、上一次获取。 |
+| `src/webui/client.ts` | 两页面板：开关页（三张卡片、详略、时次、请求间隔、每晚推送）与数据源页（数据源、地区、凭证），外加「上一次获取」。 |
 | `src/ENV_PROMPT.md` | 环境提示词。 |
-| `tests/` | 91 个用例：时间/时次、七个适配器、正文、World 接线、面板状态、manifest/describe。 |
+| `tests/` | 92 个用例：时间/时次、七个适配器、正文、World 接线、面板状态、manifest/describe。 |
 
 ### 测试与验证状态
 
-- `corepack pnpm exec vitest run` → 91/91 通过。
+- `corepack pnpm exec vitest run` → 92/92 通过。
 - 两端 `tsc --noEmit` → 0 错误。
 - `corepack pnpm run build` → `dist/webui.js`。
 - 扩展契约检查 → `Extension check passed.`

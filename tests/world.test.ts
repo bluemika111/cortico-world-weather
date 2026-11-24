@@ -56,7 +56,19 @@ describe('Weather World', () => {
     ]);
     expect(world.envPromptVars()).toEqual({});
     const webUi = world.webUi!('zh');
-    expect(webUi.config?.map((group) => group.id)).toEqual(['world:weather']);
+    // 配置页按用途拆组：数据源与地区、凭证，以及现在/预报/预警/推送四块。
+    expect(webUi.config?.map((group) => group.id)).toEqual([
+      'world:weather',
+      'world:weather.credentials',
+      'world:weather.now',
+      'world:weather.forecast',
+      'world:weather.alerts',
+      'world:weather.schedule',
+    ]);
+    const paths = (webUi.config ?? []).flatMap((group) => Object.keys(group.schema.properties));
+    expect(new Set(paths).size).toBe(paths.length);
+    const expected = Object.keys(WEATHER.defaults()).filter((key) => key !== 'enabled');
+    expect(paths.map((path) => path.replace(/^worlds\.weather\./, '')).sort()).toEqual(expected.sort());
     expect(webUi.promptDocs?.map((doc) => doc.role)).toEqual(['envPrompt']);
   });
 
@@ -133,6 +145,23 @@ describe('Weather World', () => {
       horizonsCoerced: false,
     });
     expect(world.webUi!('zh').badges?.map((badge) => badge.value)).toContain('1/6/12/24 h');
+  });
+
+  it('面板状态带数据源与地区的原值，供第二页回显', async () => {
+    const world = makeWorld(
+      { provider: 'qweather', province: ' 上海市 ', city: '浦东新区', requestEvery: 3, qweatherHost: 'devapi.qweather.com' },
+      [makeSnapshot()],
+    );
+    const state = (await world.webUi!('zh').invoke!('settings', 'state', [])) as Record<string, unknown>;
+    expect(state).toMatchObject({
+      provider: 'qweather',
+      province: '上海市',
+      city: '浦东新区',
+      latitude: 39.9042,
+      longitude: 116.4074,
+      qweatherHost: 'devapi.qweather.com',
+      interval: 3,
+    });
   });
 
   it('只开未来天气时只投递未来天气，工具也只留一个', async () => {

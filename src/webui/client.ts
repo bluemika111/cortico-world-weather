@@ -1,13 +1,30 @@
 /**
- * 「天气开关」面板：三项里只剩最后一项时，那一项直接禁用，不能关掉；未来的五个时次同理。
+ * 「天气」面板，两页标签：
+ * 第一页「天气开关」：现在天气、天气预报、天气预警三张独立卡片，外加推送与取数（请求间隔、每晚推送）；
+ * 第二页「数据源和推送地区」：数据源、省市与经纬度、凭证。
+ * 三项开关至少保留一项，只剩最后一项时那一项不能关；未来的五个时次同理。
  * 下方展示上一次成功取到的数据，并可手动刷新一次。
- * 数据源、位置与密钥仍在同一页的配置表单里改。
  */
 import type { WebUiCheckbox, WebUiPanel, WebUiPanelContext } from 'cortico/web/shared/client-panel.ts';
 
 type SectionKey = 'showNow' | 'showForecast' | 'showAlerts';
 type HorizonKey = 'horizon1h' | 'horizon6h' | 'horizon12h' | 'horizon24h' | 'horizon48h';
 type DetailKey = 'nowDetail' | 'forecastDetail';
+type TabKey = 'switches' | 'source';
+type TextKey =
+  | 'province'
+  | 'city'
+  | 'nmcStationId'
+  | 'qweatherHost'
+  | 'cmaUserId'
+  | 'cmaApiKey'
+  | 'cmaStationId'
+  | 'cmaDataCode'
+  | 'cmaElements'
+  | 'apihzId'
+  | 'apihzKey'
+  | 'qweatherKey'
+  | 'pirateWeatherKey';
 
 interface State {
   showNow: boolean;
@@ -30,6 +47,21 @@ interface State {
   nightlyPush?: boolean;
   nightlyPushTime?: string;
   nextFetchAt?: string | null;
+  province?: string;
+  city?: string;
+  latitude?: number;
+  longitude?: number;
+  nmcStationId?: string;
+  qweatherHost?: string;
+  cmaUserId?: string;
+  cmaApiKey?: string;
+  cmaStationId?: string;
+  cmaDataCode?: string;
+  cmaElements?: string;
+  apihzId?: string;
+  apihzKey?: string;
+  qweatherKey?: string;
+  pirateWeatherKey?: string;
 }
 
 interface Preview {
@@ -48,6 +80,50 @@ const KEYS: readonly SectionKey[] = ['showNow', 'showForecast', 'showAlerts'];
 const HORIZON_KEYS: readonly HorizonKey[] = ['horizon1h', 'horizon6h', 'horizon12h', 'horizon24h', 'horizon48h'];
 const DETAIL_VALUES = ['brief', 'detailed'] as const;
 const DETAIL_KEYS: readonly DetailKey[] = ['nowDetail', 'forecastDetail'];
+const TEXT_KEYS: readonly TextKey[] = [
+  'province', 'city', 'nmcStationId', 'qweatherHost',
+  'cmaUserId', 'cmaApiKey', 'cmaStationId', 'cmaDataCode', 'cmaElements',
+  'apihzId', 'apihzKey', 'qweatherKey', 'pirateWeatherKey',
+];
+const CRED_KEYS = [
+  'cmaUserId', 'cmaApiKey', 'cmaStationId', 'cmaDataCode', 'cmaElements',
+  'apihzId', 'apihzKey', 'qweatherKey', 'pirateWeatherKey',
+] as const;
+const PROVIDER_ORDER = ['nmc', 'cma', 'apihz', 'tencent', 'qweather', 'openmeteo', 'pirate'] as const;
+
+// 配置页按用途拆成六组；写配置必须提到声明了该字段的那一组，否则服务端会忽略。
+const GROUP_OF: Record<string, string> = {
+  showNow: 'world:weather.now',
+  nowDetail: 'world:weather.now',
+  showForecast: 'world:weather.forecast',
+  forecastDetail: 'world:weather.forecast',
+  horizon1h: 'world:weather.forecast',
+  horizon6h: 'world:weather.forecast',
+  horizon12h: 'world:weather.forecast',
+  horizon24h: 'world:weather.forecast',
+  horizon48h: 'world:weather.forecast',
+  showAlerts: 'world:weather.alerts',
+  requestEvery: 'world:weather.schedule',
+  nightlyPush: 'world:weather.schedule',
+  nightlyPushTime: 'world:weather.schedule',
+  provider: 'world:weather',
+  province: 'world:weather',
+  city: 'world:weather',
+  autoGeocode: 'world:weather',
+  latitude: 'world:weather',
+  longitude: 'world:weather',
+  nmcStationId: 'world:weather',
+  qweatherHost: 'world:weather',
+  cmaUserId: 'world:weather.credentials',
+  cmaApiKey: 'world:weather.credentials',
+  cmaStationId: 'world:weather.credentials',
+  cmaDataCode: 'world:weather.credentials',
+  cmaElements: 'world:weather.credentials',
+  apihzId: 'world:weather.credentials',
+  apihzKey: 'world:weather.credentials',
+  qweatherKey: 'world:weather.credentials',
+  pirateWeatherKey: 'world:weather.credentials',
+};
 
 const PROVIDER_NAMES: Record<string, { zh: string; en: string }> = {
   nmc: { zh: '中央气象台', en: 'NMC / CMA' },
@@ -61,34 +137,83 @@ const PROVIDER_NAMES: Record<string, { zh: string; en: string }> = {
 
 const TEXT = {
   zh: {
-    title: '天气开关',
-    desc: '现在天气、未来天气、天气预警至少保留一项；只剩最后一项时，它不能被关掉。改动保存后立即生效。',
-    loading: '正在读取当前开关…',
-    ready: '开关已读取。',
+    tabSwitches: '天气开关',
+    tabSource: '数据源和推送地区',
+    loading: '正在读取当前设置…',
+    ready: '设置已读取。',
     failed: '读取失败',
     saving: '正在保存…',
-    saved: '已保存。下一次取数会按新开关投递。',
+    saved: '已保存。下一次取数会按新设置投递。',
     blocked: '至少保留一项；只剩这一项时不能关闭。',
     coerced: '之前三项都关着，已自动保留「现在天气」；现在可以重新打开其它项。',
-    provider: '数据源',
-    location: '位置',
-    every: '请求间隔',
+    nowTitle: '现在天气',
+    nowDesc: '最近一次成功取到的实况；关掉后不投递，weather_now 工具也会收起。',
+    forecastTitle: '天气预报',
+    forecastDesc: '未来 1/6/12/24/48 小时里已开启的时次；关掉后不投递，weather_forecast 工具也会收起。',
+    alertsTitle: '天气预警',
+    alertsDesc: '生效中的预警，等级统一为中央气象台体系；只在新增、解除或等级变化时投递。',
+    scheduleTitle: '推送与取数',
+    scheduleDesc: '取数排在本地凌晨 00:00 起算的整点时次；每晚推送一天一次。',
+    every: '请求间隔（小时）',
+    everyNote: '1–48。6 小时即 00:00、06:00、12:00、18:00 各取一次；改完立即重排。',
+    badEvery: '请求间隔要是 1–48 的整数。',
     nextFetch: '下次取数',
     nightly: '每晚推送明天的天气和当前预警',
-    nightlyTitle: '到设定时刻投递一条「明天天气 + 当前生效中的预警」，一天一次。明天天气跟随「未来天气」开关，预警跟随「天气预警」开关。',
+    nightlyTitle: '到设定时刻投递一条「明天天气 + 当前生效中的预警」，一天一次。明天天气跟随「天气预报」开关，预警跟随「天气预警」开关。',
     nightlyTime: '推送时刻（HH:mm）',
     nightlyBadTime: '时刻要写成 HH:mm，例如 20:00。',
-    nightlyBlocked: '「未来天气」和「天气预警」都关了，每晚推送没有内容可投递。',
-    hint: 'API 所需的 ID、KEY、台站号在下方配置表单里填；缺什么会在激活或取数时报出来，并给出注册地址。和风天气 403 时优先检查配置里的 API Host。',
+    nightlyBlocked: '「天气预报」和「天气预警」都关了，每晚推送没有内容可投递。',
     detailNow: '现在天气写到什么程度',
-    detailForecast: '未来天气写到什么程度',
+    detailForecast: '天气预报写到什么程度',
     detailBrief: '简略',
     detailDetailed: '详细',
     detailNote: '详略只作用于主动投递的事件；weather_now、weather_forecast 工具的回执仍把要素写全。',
-    horizonTitle: '未来天气投递哪些时次',
+    horizonTitle: '投递哪些时次',
     horizonNote: '至少留一个；五个都关时自动保留「24 小时后」。关闭的时次不再投递，weather_forecast 也只返回剩下的时次。',
     horizonBlocked: '五个时次至少留一个；只剩这一个时不能关闭。',
     horizonsCoerced: '之前五个时次都关着，已自动保留「24 小时后」；现在可以重新打开其它时次。',
+    sourceTitle: '数据源',
+    sourceDesc: '中央气象台、腾讯天气、接口盒子按名称查地名；Open-Meteo、Pirate Weather、和风天气按省市解析经纬度。',
+    provider: '数据源',
+    location: '位置',
+    regionTitle: '推送地区',
+    regionDesc: '天气按这里的地点取。只认到地级市的数据源会自动回退，并在正文里写明实际查询地名。',
+    province: '省 / 直辖市',
+    city: '城市 / 区县',
+    autoGeocode: '自动解析经纬度',
+    autoGeocodeHint: '按省市解析并回填经纬度；改地址不会沿用旧城市。关闭后以手填值为准。',
+    latitude: '纬度',
+    longitude: '经度',
+    badCoordinate: '纬度要在 -90–90，经度要在 -180–180。',
+    station: '中央气象台城市代码（可选）',
+    stationHint: '留空按省市自动查找，例如北京是 Wqsps。',
+    qhost: '和风天气 · API Host',
+    qhostHint: '控制台里这个项目的 Host；403 时优先检查这里。',
+    credsTitle: '数据源凭证',
+    credsDesc: '只有被选中的数据源需要填；密钥留空时使用部署 .env 里已配置的值。',
+    labels: {
+      showNow: '投递现在天气',
+      showForecast: '投递天气预报',
+      showAlerts: '投递天气预警',
+    },
+    horizonLabels: {
+      horizon1h: '1 小时后',
+      horizon6h: '6 小时后',
+      horizon12h: '12 小时后',
+      horizon24h: '24 小时后',
+      horizon48h: '48 小时后',
+    },
+    credLabels: {
+      cmaUserId: '中国气象数据网 · 用户 ID',
+      cmaApiKey: '中国气象数据网 · 密钥 / 密码',
+      cmaStationId: '中国气象数据网 · 台站号',
+      cmaDataCode: '中国气象数据网 · 资料代码',
+      cmaElements: '中国气象数据网 · 要素列表',
+      apihzId: '接口盒子 · 用户 ID',
+      apihzKey: '接口盒子 · 通讯密钥',
+      qweatherKey: '和风天气 · API KEY',
+      pirateWeatherKey: 'Pirate Weather · API KEY',
+    },
     lastTitle: '上一次获取',
     lastDesc: '最近一次成功取到的数据；不会为了展示再请求互联网。',
     lastLoading: '正在读取上一次的数据…',
@@ -99,32 +224,28 @@ const TEXT = {
     refresh: '刷新一次',
     refreshing: '正在请求天气数据…',
     refreshFailed: '刷新失败',
-    labels: {
-      showNow: '现在天气',
-      showForecast: '未来天气（1/6/12/24/48 小时）',
-      showAlerts: '天气预警',
-    },
-    horizonLabels: {
-      horizon1h: '1 小时后',
-      horizon6h: '6 小时后',
-      horizon12h: '12 小时后',
-      horizon24h: '24 小时后',
-      horizon48h: '48 小时后',
-    },
   },
   en: {
-    title: 'Weather switches',
-    desc: 'Current conditions, forecast and alerts: at least one stays on. When only one is left, it cannot be switched off. Changes apply immediately.',
-    loading: 'Reading current switches…',
-    ready: 'Switches loaded.',
+    tabSwitches: 'Switches',
+    tabSource: 'Provider and region',
+    loading: 'Reading current settings…',
+    ready: 'Settings loaded.',
     failed: 'Failed to read',
     saving: 'Saving…',
-    saved: 'Saved. The next fetch will deliver according to these switches.',
+    saved: 'Saved. The next fetch uses these settings.',
     blocked: 'At least one section must stay on; the last one cannot be turned off.',
-    coerced: 'All three were off, so current conditions was restored. You can turn the others back on now.',
-    provider: 'Provider',
-    location: 'Location',
-    every: 'Every',
+    coerced: 'All three were off, so current weather was restored. You can turn the others back on now.',
+    nowTitle: 'Current weather',
+    nowDesc: 'The last successful observation; turning it off stops delivery and drops the weather_now tool.',
+    forecastTitle: 'Forecast',
+    forecastDesc: 'The enabled 1/6/12/24/48-hour horizons; turning it off stops delivery and drops the weather_forecast tool.',
+    alertsTitle: 'Weather alerts',
+    alertsDesc: 'Active alerts normalized to the CMA levels; delivered only when they appear, clear or change level.',
+    scheduleTitle: 'Push and fetch',
+    scheduleDesc: 'Fetches sit on slots counted from local midnight; the nightly push runs once a day.',
+    every: 'Refresh interval (hours)',
+    everyNote: '1–48. Every 6 hours means 00:00, 06:00, 12:00 and 18:00; changes re-arm the schedule immediately.',
+    badEvery: 'The interval must be a whole number from 1 to 48.',
     nextFetch: 'Next fetch',
     nightly: 'Nightly push of tomorrow weather and current alerts',
     nightlyTitle:
@@ -132,16 +253,57 @@ const TEXT = {
     nightlyTime: 'Push time (HH:mm)',
     nightlyBadTime: 'Write the time as HH:mm, for example 20:00.',
     nightlyBlocked: 'Forecast and alerts are both off, so the nightly push has nothing to deliver.',
-    hint: 'Put the required ID, KEY or station number in the config form below. Missing values are reported with the registration address. On QWeather 403, check the API Host in the config.',
     detailNow: 'Detail level of current weather',
     detailForecast: 'Detail level of the forecast',
     detailBrief: 'Brief',
     detailDetailed: 'Detailed',
     detailNote: 'Detail level applies to delivered events only; weather_now and weather_forecast receipts always list every element.',
-    horizonTitle: 'Which forecast horizons to deliver',
+    horizonTitle: 'Which horizons to deliver',
     horizonNote: 'At least one stays on; with all five off, 24 hours is kept. A closed horizon is not delivered and weather_forecast returns only the remaining ones.',
     horizonBlocked: 'At least one horizon must stay on; the last one cannot be turned off.',
     horizonsCoerced: 'All five horizons were off, so 24 hours was kept. You can turn the others back on now.',
+    sourceTitle: 'Provider',
+    sourceDesc: 'NMC, Tencent and APIHZ look places up by name; Open-Meteo, Pirate Weather and QWeather resolve coordinates from province and city.',
+    provider: 'Provider',
+    location: 'Location',
+    regionTitle: 'Region',
+    regionDesc: 'Weather is fetched for this place. Providers that only know prefecture-level cities fall back and say so in the text.',
+    province: 'Province / municipality',
+    city: 'City / district',
+    autoGeocode: 'Auto-resolve coordinates',
+    autoGeocodeHint: 'Resolve and fill coordinates from province and city; changing the address does not keep the old city. Turn off to use the numbers below.',
+    latitude: 'Latitude',
+    longitude: 'Longitude',
+    badCoordinate: 'Latitude must be -90–90 and longitude -180–180.',
+    station: 'NMC city code (optional)',
+    stationHint: 'Leave empty to resolve from province and city; Beijing is Wqsps.',
+    qhost: 'QWeather · API Host',
+    qhostHint: 'The API Host shown in the QWeather console for this project; check it first on 403.',
+    credsTitle: 'Provider credentials',
+    credsDesc: 'Only the selected provider needs these; an empty key falls back to the value already in the deployment .env.',
+    labels: {
+      showNow: 'Deliver current weather',
+      showForecast: 'Deliver the forecast',
+      showAlerts: 'Deliver weather alerts',
+    },
+    horizonLabels: {
+      horizon1h: '1 hour ahead',
+      horizon6h: '6 hours ahead',
+      horizon12h: '12 hours ahead',
+      horizon24h: '24 hours ahead',
+      horizon48h: '48 hours ahead',
+    },
+    credLabels: {
+      cmaUserId: 'China Meteorological Data · user ID',
+      cmaApiKey: 'China Meteorological Data · key / password',
+      cmaStationId: 'China Meteorological Data · station ID',
+      cmaDataCode: 'China Meteorological Data · data code',
+      cmaElements: 'China Meteorological Data · elements',
+      apihzId: 'APIHZ · user ID',
+      apihzKey: 'APIHZ · key',
+      qweatherKey: 'QWeather · API KEY',
+      pirateWeatherKey: 'Pirate Weather · API KEY',
+    },
     lastTitle: 'Last fetch',
     lastDesc: 'The last successfully fetched data; displaying it does not call the provider again.',
     lastLoading: 'Reading the last fetch…',
@@ -152,27 +314,31 @@ const TEXT = {
     refresh: 'Refresh once',
     refreshing: 'Requesting weather data…',
     refreshFailed: 'Refresh failed',
-    labels: {
-      showNow: 'Current weather',
-      showForecast: 'Forecast (1/6/12/24/48 h)',
-      showAlerts: 'Weather alerts',
-    },
-    horizonLabels: {
-      horizon1h: '1 hour ahead',
-      horizon6h: '6 hours ahead',
-      horizon12h: '12 hours ahead',
-      horizon24h: '24 hours ahead',
-      horizon48h: '48 hours ahead',
-    },
   },
 } as const;
 
 export const settingsPanel: WebUiPanel = {
   mount: async (ctx: WebUiPanelContext) => {
     const S = ctx.language === 'en' ? TEXT.en : TEXT.zh;
-    const card = ctx.ui.sheet({ title: S.title, desc: S.desc });
     const status = ctx.ui.msgline(S.loading);
-    card.body.append(status);
+    const switchesPage = ctx.ui.h('div');
+    const sourcePage = ctx.ui.h('div');
+    const showTab = (tab: TabKey): void => {
+      switchesPage.hidden = tab !== 'switches';
+      sourcePage.hidden = tab !== 'source';
+    };
+    const tabs = ctx.ui.segmented(
+      [
+        { value: 'switches', label: S.tabSwitches },
+        { value: 'source', label: S.tabSource },
+      ],
+      {
+        value: 'switches',
+        onSelect: (value) => showTab(value as TabKey),
+      },
+    );
+    showTab('switches');
+    ctx.root.append(status, tabs.el, switchesPage, sourcePage);
 
     const lastCard = ctx.ui.sheet({ title: S.lastTitle, desc: S.lastDesc });
     const refreshButton = ctx.ui.button(S.refresh, { variant: 'primary' });
@@ -182,7 +348,7 @@ export const settingsPanel: WebUiPanel = {
     lastBody.style.overflow = 'auto';
     lastBody.style.maxHeight = '420px';
     lastCard.body.append(refreshButton, lastMeta, lastBody);
-    ctx.root.append(card.el, lastCard.el);
+    ctx.root.append(lastCard.el);
 
     let state: State;
     try {
@@ -201,12 +367,30 @@ export const settingsPanel: WebUiPanel = {
     status.textContent = initialStatus();
     status.classList.remove('bad');
 
+    const writeConfig = async (key: string, value: boolean | string | number): Promise<boolean> => {
+      try {
+        await ctx.setConfig(GROUP_OF[key] ?? 'world:weather', { [`worlds.weather.${key}`]: value });
+        status.classList.remove('bad');
+        status.textContent = S.saved;
+        void ctx.refresh();
+        return true;
+      } catch (error) {
+        status.textContent = `${S.failed}: ${String(error)}`;
+        status.classList.add('bad');
+        return false;
+      }
+    };
+    const beginSave = (): void => {
+      status.classList.remove('bad');
+      status.textContent = S.saving;
+    };
+
+    // ---- 第一页：现在天气 / 天气预报 / 天气预警 ----
     const boxes = {} as Record<SectionKey, WebUiCheckbox>;
     const blocked = (key: SectionKey): boolean => !KEYS.some((other) => other !== key && boxes[other]?.checked);
     const horizonBoxes = {} as Record<HorizonKey, WebUiCheckbox>;
     const blockedHorizon = (key: HorizonKey): boolean =>
       !HORIZON_KEYS.some((other) => other !== key && horizonBoxes[other]?.checked);
-
     let nightlyBox: WebUiCheckbox | undefined;
     let nightlyNote: HTMLDivElement | undefined;
 
@@ -225,33 +409,6 @@ export const settingsPanel: WebUiPanel = {
       }
     };
 
-    const providerName = (id: string): string =>
-      PROVIDER_NAMES[id]?.[ctx.language === 'en' ? 'en' : 'zh'] ?? id;
-    const info = ctx.ui.msgline('');
-    const renderInfo = (next: State) => {
-      const parts = [
-        `${S.provider}: ${providerName(next.provider)}`,
-        `${S.location}: ${next.location}`,
-        `${S.every}: ${next.interval}h`,
-      ];
-      if (next.nextFetchAt) parts.push(`${S.nextFetch}: ${next.nextFetchAt}`);
-      info.textContent = parts.join(' · ');
-    };
-    renderInfo(state);
-
-    const writeConfig = async (key: string, value: boolean | string): Promise<boolean> => {
-      try {
-        await ctx.setConfig('world:weather', { [`worlds.weather.${key}`]: value });
-        status.classList.remove('bad');
-        status.textContent = S.saved;
-        return true;
-      } catch (error) {
-        status.textContent = `${S.failed}: ${String(error)}`;
-        status.classList.add('bad');
-        return false;
-      }
-    };
-
     const persist = async (key: SectionKey, checked: boolean) => {
       if (!checked && blocked(key)) {
         boxes[key].setChecked(true);
@@ -260,29 +417,53 @@ export const settingsPanel: WebUiPanel = {
         updateDisabled();
         return;
       }
-      status.classList.remove('bad');
-      status.textContent = S.saving;
+      beginSave();
       if (!(await writeConfig(key, checked))) boxes[key].setChecked(!checked);
       updateDisabled();
     };
 
-    for (const key of KEYS) {
-      const box = ctx.ui.checkbox(S.labels[key], {
-        checked: state[key],
-        onChange: (checked) => void persist(key, checked),
-      });
-      boxes[key] = box;
-      card.body.append(box.el);
-    }
+    const nowCard = ctx.ui.sheet({ title: S.nowTitle, desc: S.nowDesc });
+    const forecastCard = ctx.ui.sheet({ title: S.forecastTitle, desc: S.forecastDesc });
+    const alertsCard = ctx.ui.sheet({ title: S.alertsTitle, desc: S.alertsDesc });
+    const scheduleCard = ctx.ui.sheet({ title: S.scheduleTitle, desc: S.scheduleDesc });
+    switchesPage.append(nowCard.el, forecastCard.el, alertsCard.el, scheduleCard.el);
+
+    boxes.showNow = ctx.ui.checkbox(S.labels.showNow, {
+      checked: state.showNow,
+      onChange: (checked) => void persist('showNow', checked),
+    });
+    boxes.showForecast = ctx.ui.checkbox(S.labels.showForecast, {
+      checked: state.showForecast,
+      onChange: (checked) => void persist('showForecast', checked),
+    });
+    boxes.showAlerts = ctx.ui.checkbox(S.labels.showAlerts, {
+      checked: state.showAlerts,
+      onChange: (checked) => void persist('showAlerts', checked),
+    });
+    nowCard.body.append(boxes.showNow.el);
+    forecastCard.body.append(boxes.showForecast.el);
+    alertsCard.body.append(boxes.showAlerts.el);
 
     // 详略只决定投递事件的正文长度；工具回执始终写全要素。
     const detailSelects = {} as Record<DetailKey, HTMLSelectElement>;
     const detailValue = (key: DetailKey, from: State): string => (from[key] === 'brief' ? 'brief' : 'detailed');
-    const persistDetail = async (key: DetailKey, value: string): Promise<void> => {
-      status.classList.remove('bad');
-      status.textContent = S.saving;
-      if (!(await writeConfig(key, value))) detailSelects[key].value = detailValue(key, state);
+    const detailSelect = (key: DetailKey): HTMLSelectElement => {
+      const select = ctx.ui.select({
+        value: detailValue(key, state),
+        options: DETAIL_VALUES.map((value) => ({
+          value,
+          label: value === 'brief' ? S.detailBrief : S.detailDetailed,
+        })),
+        onChange: async (value) => {
+          beginSave();
+          if (!(await writeConfig(key, value))) select.value = detailValue(key, state);
+        },
+      });
+      detailSelects[key] = select;
+      return select;
     };
+    nowCard.body.append(ctx.ui.field(S.detailNow, detailSelect('nowDetail')));
+    nowCard.body.append(ctx.ui.msgline(S.detailNote));
 
     // 五个时次各自开关，至少留一个；World 侧的兜底同样是保留 24 小时。
     const persistHorizon = async (key: HorizonKey, checked: boolean): Promise<void> => {
@@ -293,62 +474,164 @@ export const settingsPanel: WebUiPanel = {
         updateDisabled();
         return;
       }
-      status.classList.remove('bad');
-      status.textContent = S.saving;
+      beginSave();
       if (!(await writeConfig(key, checked))) horizonBoxes[key].setChecked(!checked);
       updateDisabled();
     };
 
-    for (const key of DETAIL_KEYS) {
-      const select = ctx.ui.select({
-        value: detailValue(key, state),
-        options: DETAIL_VALUES.map((value) => ({
-          value,
-          label: value === 'brief' ? S.detailBrief : S.detailDetailed,
-        })),
-        onChange: (value) => void persistDetail(key, value),
-      });
-      detailSelects[key] = select;
-      card.body.append(ctx.ui.field(key === 'nowDetail' ? S.detailNow : S.detailForecast, select));
-    }
-    card.body.append(ctx.ui.msgline(S.detailNote));
-
+    forecastCard.body.append(ctx.ui.field(S.detailForecast, detailSelect('forecastDetail')));
+    forecastCard.body.append(ctx.ui.section(S.horizonTitle, S.horizonNote));
     for (const key of HORIZON_KEYS) {
       const box = ctx.ui.checkbox(S.horizonLabels[key], {
         checked: state[key] === true,
         onChange: (checked) => void persistHorizon(key, checked),
       });
       horizonBoxes[key] = box;
-      card.body.append(box.el);
+      forecastCard.body.append(box.el);
     }
-    card.body.append(ctx.ui.msgline(S.horizonNote));
 
-    const hint = ctx.ui.msgline(S.hint);
-    card.body.append(info, hint);
+    // ---- 第一页：推送与取数 ----
+    const nextFetchLine = ctx.ui.msgline('');
+    const renderNextFetch = (next: State): void => {
+      nextFetchLine.textContent = next.nextFetchAt ? `${S.nextFetch}: ${next.nextFetchAt}` : '';
+    };
+    renderNextFetch(state);
+
+    const intervalInput = ctx.ui.input({
+      type: 'number',
+      value: String(state.interval),
+      onChange: async (value) => {
+        const hours = Number(value);
+        if (!Number.isInteger(hours) || hours < 1 || hours > 48) {
+          status.textContent = S.badEvery;
+          status.classList.add('bad');
+          intervalInput.value = String(state.interval);
+          return;
+        }
+        if (hours === state.interval) return;
+        beginSave();
+        if (!(await writeConfig('requestEvery', hours))) intervalInput.value = String(state.interval);
+      },
+    });
+    intervalInput.min = '1';
+    intervalInput.max = '48';
+    scheduleCard.body.append(ctx.ui.field(S.every, intervalInput));
+    scheduleCard.body.append(ctx.ui.msgline(S.everyNote));
+    scheduleCard.body.append(nextFetchLine);
 
     // 每晚推送不属于「至少保留一项」的三项，开关和时刻单独一组。
     const nightlyTime = ctx.ui.input({
       type: 'text',
       value: state.nightlyPushTime ?? '20:00',
       placeholder: '20:00',
-      onCommit: (value) => {
+      onCommit: async (value) => {
         const text = value.trim();
-        if (/^\d{1,2}:\d{2}$/.test(text)) void writeConfig('nightlyPushTime', text);
-        else {
+        if (!/^\d{1,2}:\d{2}$/.test(text)) {
           status.textContent = S.nightlyBadTime;
           status.classList.add('bad');
+          return;
         }
+        beginSave();
+        if (!(await writeConfig('nightlyPushTime', text))) nightlyTime.value = state.nightlyPushTime ?? '20:00';
       },
     });
-    nightlyBox = ctx.ui.checkbox(S.nightly, {
+    const nightlyCheckbox = ctx.ui.checkbox(S.nightly, {
       checked: state.nightlyPush === true,
       title: S.nightlyTitle,
-      onChange: (checked) => void writeConfig('nightlyPush', checked).then(updateDisabled),
+      onChange: async (checked) => {
+        beginSave();
+        if (!(await writeConfig('nightlyPush', checked))) nightlyCheckbox.setChecked(!checked);
+        updateDisabled();
+      },
     });
+    nightlyBox = nightlyCheckbox;
     nightlyNote = ctx.ui.msgline(S.nightlyTitle);
-    card.body.append(nightlyBox.el, ctx.ui.field(S.nightlyTime, nightlyTime), nightlyNote);
+    scheduleCard.body.append(nightlyCheckbox.el, ctx.ui.field(S.nightlyTime, nightlyTime), nightlyNote);
 
     updateDisabled();
+
+    // ---- 第二页：数据源和推送地区 ----
+    const providerName = (id: string): string =>
+      PROVIDER_NAMES[id]?.[ctx.language === 'en' ? 'en' : 'zh'] ?? id;
+
+    const sourceCard = ctx.ui.sheet({ title: S.sourceTitle, desc: S.sourceDesc });
+    const regionCard = ctx.ui.sheet({ title: S.regionTitle, desc: S.regionDesc });
+    const credsCard = ctx.ui.foldSheet('weather-credentials', { title: S.credsTitle, desc: S.credsDesc });
+    sourcePage.append(sourceCard.el, regionCard.el, credsCard.el);
+
+    const providerSelect = ctx.ui.select({
+      value: state.provider,
+      options: PROVIDER_ORDER.map((id) => ({ value: id, label: providerName(id) })),
+      onChange: async (value) => {
+        beginSave();
+        if (!(await writeConfig('provider', value))) providerSelect.value = state.provider;
+      },
+    });
+    sourceCard.body.append(ctx.ui.field(S.provider, providerSelect));
+
+    const textInputs = {} as Partial<Record<TextKey, HTMLInputElement>>;
+    const textField = (host: HTMLElement, key: TextKey, label: string, hint?: string): void => {
+      const input = ctx.ui.input({
+        type: 'text',
+        value: String(state[key] ?? ''),
+        onChange: async (value) => {
+          const next = value.trim();
+          if (next === String(state[key] ?? '')) return;
+          beginSave();
+          if (!(await writeConfig(key, next))) input.value = String(state[key] ?? '');
+        },
+      });
+      textInputs[key] = input;
+      host.append(ctx.ui.field(label, input));
+      if (hint) host.append(ctx.ui.msgline(hint));
+    };
+
+    textField(regionCard.body, 'province', S.province);
+    textField(regionCard.body, 'city', S.city);
+    const geocodeBox = ctx.ui.checkbox(S.autoGeocode, {
+      checked: state.autoGeocode === true,
+      title: S.autoGeocodeHint,
+      onChange: async (checked) => {
+        beginSave();
+        if (!(await writeConfig('autoGeocode', checked))) geocodeBox.setChecked(!checked);
+      },
+    });
+    regionCard.body.append(geocodeBox.el, ctx.ui.msgline(S.autoGeocodeHint));
+
+    const numberField = (
+      host: HTMLElement,
+      key: 'latitude' | 'longitude',
+      label: string,
+      min: number,
+      max: number,
+    ): HTMLInputElement => {
+      const input = ctx.ui.input({
+        type: 'number',
+        value: String(state[key] ?? ''),
+        onChange: async (value) => {
+          const n = Number(value);
+          if (value.trim() === '' || !Number.isFinite(n) || n < min || n > max) {
+            status.textContent = S.badCoordinate;
+            status.classList.add('bad');
+            input.value = String(state[key] ?? '');
+            return;
+          }
+          beginSave();
+          if (!(await writeConfig(key, n))) input.value = String(state[key] ?? '');
+        },
+      });
+      input.min = String(min);
+      input.max = String(max);
+      input.step = '0.0001';
+      host.append(ctx.ui.field(label, input));
+      return input;
+    };
+    const latitudeInput = numberField(regionCard.body, 'latitude', S.latitude, -90, 90);
+    const longitudeInput = numberField(regionCard.body, 'longitude', S.longitude, -180, 180);
+    textField(regionCard.body, 'nmcStationId', S.station, S.stationHint);
+    textField(regionCard.body, 'qweatherHost', S.qhost, S.qhostHint);
+
+    for (const key of CRED_KEYS) textField(credsCard.body, key, S.credLabels[key]);
 
     const renderPreview = (preview: Preview) => {
       lastMeta.classList.remove('bad');
@@ -399,7 +682,7 @@ export const settingsPanel: WebUiPanel = {
 
     refreshButton.addEventListener('click', () => void refresh(), { signal: ctx.signal });
 
-    // 配置表单里换了数据源/位置/间隔/详略/时次时，同步面板与页面顶部的徽标。
+    // 配置页里换了数据源/位置/间隔/详略/时次时，同步面板与页面顶部的徽标。
     const applyState = (next: State) => {
       const changed =
         next.provider !== state.provider ||
@@ -425,8 +708,17 @@ export const settingsPanel: WebUiPanel = {
         nightlyBox.setChecked(next.nightlyPush === true);
       }
       if (document.activeElement !== nightlyTime) nightlyTime.value = next.nightlyPushTime ?? '20:00';
+      if (document.activeElement !== intervalInput) intervalInput.value = String(next.interval);
+      if (document.activeElement !== providerSelect) providerSelect.value = next.provider;
+      if (geocodeBox.checked !== (next.autoGeocode === true)) geocodeBox.setChecked(next.autoGeocode === true);
+      if (document.activeElement !== latitudeInput) latitudeInput.value = String(next.latitude ?? '');
+      if (document.activeElement !== longitudeInput) longitudeInput.value = String(next.longitude ?? '');
+      for (const key of TEXT_KEYS) {
+        const input = textInputs[key];
+        if (input && document.activeElement !== input) input.value = String(next[key] ?? '');
+      }
       updateDisabled();
-      renderInfo(next);
+      renderNextFetch(next);
       if (changed) void ctx.refresh();
     };
     const syncState = async () => {

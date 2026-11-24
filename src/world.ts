@@ -27,7 +27,7 @@ import {
   parseProvider,
   parseRefreshHours,
   providerLabel,
-  weatherConfigGroup,
+  weatherConfigGroups,
   withTrimmedText,
   type WeatherConfigSection,
 } from './config.ts';
@@ -176,7 +176,7 @@ export class WeatherWorld implements World {
       mode === 'brief' ? (zh ? '简略' : 'brief') : zh ? '详细' : 'detailed';
     return {
       label: zh ? '天气' : 'Weather',
-      config: [weatherConfigGroup(lang)],
+      config: weatherConfigGroups(lang),
       badges: [
         { label: zh ? '数据源' : 'Provider', value: providerLabel(provider, lang), tone: 'plain' },
         { label: zh ? '位置' : 'Location', value: cfg.city || cfg.province || '-', tone: 'plain' },
@@ -248,12 +248,28 @@ export class WeatherWorld implements World {
         provider: parseProvider(cfg.provider),
         location: cfg.city || cfg.province || '-',
         interval: parseRefreshHours(cfg.requestEvery),
-        autoGeocode: cfg.autoGeocode,
+        autoGeocode: cfg.autoGeocode === true,
         nightlyPush: cfg.nightlyPush,
         nightlyPushTime: formatNightlyTime(parseNightlyTime(cfg.nightlyPushTime)),
         nextFetchAt: Number.isFinite(this.nextDueAt)
           ? formatLocalDateTime(this.nextDueAt, this.opts.timezone)
           : null,
+        // 第二页「数据源和推送地区」与凭证：原样回给面板，写回仍走 setConfig。
+        province: cfg.province ?? '',
+        city: cfg.city ?? '',
+        latitude: cfg.latitude,
+        longitude: cfg.longitude,
+        nmcStationId: cfg.nmcStationId ?? '',
+        qweatherHost: cfg.qweatherHost ?? '',
+        cmaUserId: cfg.cmaUserId ?? '',
+        cmaApiKey: cfg.cmaApiKey ?? '',
+        cmaStationId: cfg.cmaStationId ?? '',
+        cmaDataCode: cfg.cmaDataCode ?? '',
+        cmaElements: cfg.cmaElements ?? '',
+        apihzId: cfg.apihzId ?? '',
+        apihzKey: cfg.apihzKey ?? '',
+        qweatherKey: cfg.qweatherKey ?? '',
+        pirateWeatherKey: cfg.pirateWeatherKey ?? '',
       };
     }
     if (method === 'preview') return this.previewState();

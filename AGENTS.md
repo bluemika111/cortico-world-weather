@@ -33,6 +33,7 @@ corepack pnpm exec tsx scripts/extension-check.ts "<扩展目录>/cortico-world-
 - 三项开关全关时运行时恢复「现在天气」；未来的五个时次全关时 `normalizeHorizons()` 保留 24 小时。面板负责禁用最后一个，别只改一边。
 - `nowDetail` / `forecastDetail` 只作用于投递的事件与每晚推送；工具回执始终 `detailed`（时次仍跟开关）。新增渲染分支时保持这个区分。
 - 配置里的文本项一律先过 `withTrimmedText()`（含全角空格）再取用；它只产出读视图，写配置仍用 `opts.cfg` 原对象，别把清理结果写回去。
+- 配置页拆成六组（`weatherConfigGroups()`）；面板写配置必须提交到声明了该字段的那一组（`client.ts` 的 `GROUP_OF`），服务端会忽略 schema 之外的键。加字段时同时改配置组、`GROUP_OF` 与 `tests/world.test.ts` 里的字段覆盖断言。
 - 取数排在 `nextSlotAt()`（本地 00:00 起算的整点时次），每晚推送用 `nextWallClockAt()`；两者都只返回严格晚于当前时刻的时点，错过了等下一次，不补发。
 - 「每晚推送」不属于至少保留一项的三项：它自己可以关，但内容跟随 `showForecast` / `showAlerts`，两项都关时不投递。
 - 错误信息里不要带完整请求 URL（API KEY 在查询串或路径里），`http.ts` 已做裁剪。

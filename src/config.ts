@@ -219,9 +219,19 @@ export function detailOptions(language: Language): Array<{ value: string; label:
 }
 
 const ZH = {
-  title: '天气',
+  title: '数据源和推送地区',
   description:
-    '现在天气、未来 1/6/12/24/48 小时天气、天气预警各有开关，至少保留一项；三项都关时自动恢复「现在天气」。现在天气与未来天气还能选简略或详细，未来的五个时次可以逐个开关，至少留一个。先选数据源，再填对应的位置与凭证。公开接口都是轮询，不是主动推送：启动时先取一次，之后从本地凌晨 00:00 起按间隔排整点取最新发布。另可打开「每晚推送」，到点递一次明天的天气和当前预警。',
+    '先选数据源，再填它需要的省市与凭证。中央气象台、腾讯天气、接口盒子按名称查地名；Open-Meteo、Pirate Weather、和风天气按省市解析经纬度。公开接口都是轮询：启动时先取一次，之后从本地凌晨 00:00 起按间隔排整点取最新发布。',
+  credentialsTitle: '数据源凭证',
+  credentialsDescription: '只有被选中的数据源需要填；密钥也可以放在部署 .env 里。缺什么会在激活或取数时报出来。',
+  nowTitle: '现在天气',
+  nowDescription: '投递最近一次成功取到的实况，并保留 weather_now 工具。',
+  forecastTitle: '天气预报',
+  forecastDescription: '投递未来 1/6/12/24/48 小时中已开启的时次，并保留 weather_forecast 工具。',
+  alertsTitle: '天气预警',
+  alertsDescription: '投递生效中的预警，等级统一为中央气象台体系；只在新增、解除或等级变化时投递。',
+  scheduleTitle: '推送与取数',
+  scheduleDescription: '取数排在本地凌晨 00:00 起算的整点时次上；每晚推送一天一次，到点递一条「明天天气 + 当前生效预警」。',
   provider: '数据源',
   providerDescription:
     '主选：中央气象台（免密钥，逐日预报）、中国气象数据网（需实名注册并订购，默认只有观测资料）、接口盒子（免费，需 ID+KEY，3 小时粒度）。备选：腾讯天气（免密钥）、和风天气（需 KEY）。兜底：Open-Meteo（免密钥，无预警）、Pirate Weather（需 KEY）。',
@@ -302,9 +312,19 @@ const ZH = {
 } as const;
 
 const EN = {
-  title: 'Weather',
+  title: 'Provider and region',
   description:
-    'Current conditions, 1/6/12/24/48-hour forecasts and alerts each have a switch; at least one stays on, and all-off falls back to current conditions. Current and forecast text can be brief or detailed, and each forecast horizon can be switched off as long as one stays on. Pick a provider, then fill its location and credentials. Public endpoints are polled, not pushed: one fetch at startup, then the latest publication on slots counted from local midnight. A nightly push can deliver tomorrow weather and the alerts in force.',
+    'Pick a provider, then fill the province/city and credentials it needs. NMC, Tencent and APIHZ look places up by name; Open-Meteo, Pirate Weather and QWeather resolve coordinates from province and city. Public endpoints are polled: one fetch at startup, then the latest publication on slots counted from local midnight.',
+  credentialsTitle: 'Provider credentials',
+  credentialsDescription: 'Only the selected provider needs these; keys may also live in the deployment .env. Missing values are reported when activating or fetching.',
+  nowTitle: 'Current weather',
+  nowDescription: 'Delivers the last successful observation and keeps the weather_now tool.',
+  forecastTitle: 'Forecast',
+  forecastDescription: 'Delivers the enabled 1/6/12/24/48-hour horizons and keeps the weather_forecast tool.',
+  alertsTitle: 'Weather alerts',
+  alertsDescription: 'Delivers active alerts normalized to the CMA levels; only when they appear, clear or change level.',
+  scheduleTitle: 'Push and fetch',
+  scheduleDescription: 'Fetches sit on slots counted from local midnight; the nightly push delivers tomorrow weather plus the alerts in force once a day.',
   provider: 'Provider',
   providerDescription:
     'Primary: NMC (no key, daily forecast), China Meteorological Data (real-name account; observations by default), APIHZ (free, ID + KEY, 3-hour steps). Backup: Tencent Weather (no key), QWeather (KEY). Fallback: Open-Meteo (no key, no alerts), Pirate Weather (KEY).',
@@ -383,16 +403,23 @@ const EN = {
     'Register free at https://pirateweather.net/ and create an API KEY in the dashboard. May also live in .env as WEATHER_PIRATE_KEY.',
 } as const;
 
-export function weatherConfigGroup(language: Language): ConfigGroup {
+const pick = (
+  all: ConfigGroup['schema']['properties'],
+  keys: readonly string[],
+): ConfigGroup['schema']['properties'] => Object.fromEntries(keys.map((key) => [key, all[key]]));
+
+/**
+ * 配置页按用途拆成六组：数据源与地区、凭证，以及现在/预报/预警/推送四块。
+ * 面板写配置时按组提交，schema 之外的键会被服务端忽略，分组要与面板保持一致。
+ */
+export function weatherConfigGroups(language: Language): ConfigGroup[] {
   const t = language === 'en' ? EN : ZH;
-  const group: ConfigGroup = {
-    id: 'world:weather',
+  const group = (id: string, title: string, description: string, keys: readonly string[]): ConfigGroup => ({
+    id,
     owner: 'world:weather',
-    schema: {
-      type: 'object',
-      title: t.title,
-      description: t.description,
-      properties: {
+    schema: { type: 'object', title, description, properties: pick(properties, keys) },
+  });
+  const properties: ConfigGroup['schema']['properties'] = {
         'worlds.weather.provider': {
           type: 'string',
           title: t.provider,
@@ -582,8 +609,25 @@ export function weatherConfigGroup(language: Language): ConfigGroup {
           description: t.pirateWeatherKeyDescription,
           'x-hot': true,
         },
-      },
-    },
   };
-  return group;
+  const w = (key: string): string => `worlds.weather.${key}`;
+  return [
+    group('world:weather', t.title, t.description, [
+      w('provider'), w('province'), w('city'), w('autoGeocode'), w('latitude'), w('longitude'),
+      w('nmcStationId'), w('qweatherHost'),
+    ]),
+    group('world:weather.credentials', t.credentialsTitle, t.credentialsDescription, [
+      w('cmaUserId'), w('cmaApiKey'), w('cmaStationId'), w('cmaDataCode'), w('cmaElements'),
+      w('apihzId'), w('apihzKey'), w('qweatherKey'), w('pirateWeatherKey'),
+    ]),
+    group('world:weather.now', t.nowTitle, t.nowDescription, [w('showNow'), w('nowDetail')]),
+    group('world:weather.forecast', t.forecastTitle, t.forecastDescription, [
+      w('showForecast'), w('forecastDetail'), w('horizon1h'), w('horizon6h'), w('horizon12h'),
+      w('horizon24h'), w('horizon48h'),
+    ]),
+    group('world:weather.alerts', t.alertsTitle, t.alertsDescription, [w('showAlerts')]),
+    group('world:weather.schedule', t.scheduleTitle, t.scheduleDescription, [
+      w('requestEvery'), w('nightlyPush'), w('nightlyPushTime'),
+    ]),
+  ];
 }
