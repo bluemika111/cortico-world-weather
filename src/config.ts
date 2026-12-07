@@ -40,6 +40,24 @@ export interface WeatherConfigSection {
   alertPush: boolean;
   /** 即时通知的轮询间隔（分钟），1–60。 */
   alertEvery: number;
+
+  /** 温度骤变：现在气温相对参照涨跌超过阈值时单独投递一次。 */
+  shiftPush: boolean;
+  /** 骤降阈值（°C），1–30。 */
+  shiftDropC: number;
+  /** 骤升阈值（°C），1–30。 */
+  shiftRiseC: number;
+  /** 同一条骤变提醒的最小间隔（分钟），10–1440。 */
+  shiftGapMinutes: number;
+  /** 实况轮询间隔（分钟），5–120：只更新比对照，不投递现在天气。 */
+  shiftPollEvery: number;
+
+  /** 免打扰开始整点（0–23，操作者时区）；与结束相同表示不启用。 */
+  quietFromHour: number;
+  /** 免打扰结束整点。 */
+  quietToHour: number;
+  /** 免打扰是否也压掉官方预警；默认否，夜里生效中的预警仍该送达。 */
+  quietAlerts: boolean;
   /** 到点投递一条「次日天气 + 当前预警」。 */
   nightlyPush: boolean;
 
@@ -87,6 +105,14 @@ export const WEATHER_DEFAULTS: WeatherConfigSection = {
   showAlerts: true,
   alertPush: false,
   alertEvery: 5,
+  shiftPush: false,
+  shiftDropC: 6,
+  shiftRiseC: 6,
+  shiftGapMinutes: 180,
+  shiftPollEvery: 15,
+  quietFromHour: 23,
+  quietToHour: 7,
+  quietAlerts: false,
   nightlyPush: false,
   nowDetail: 'detailed',
   forecastDetail: 'detailed',
@@ -120,6 +146,24 @@ export function parseRefreshHours(value: unknown): number {
 export function parseAlertMinutes(value: unknown): number {
   const n = Number(value);
   return Number.isInteger(n) && n >= 1 && n <= 60 ? n : 5;
+}
+
+/** 骤变阈值：只接受 1–30 的度数，其余回到默认的 6。 */
+export function parseShiftDegrees(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 1 && n <= 30 ? n : 6;
+}
+
+/** 骤变提醒的冷却：只接受 10–1440 分钟，其余回到默认的 180。 */
+export function parseShiftGap(value: unknown): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 10 && n <= 1440 ? n : 180;
+}
+
+/** 实况轮询的间隔：只接受 5–120 分钟，其余回到默认的 15。 */
+export function parsePollMinutes(value: unknown): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 5 && n <= 120 ? n : 15;
 }
 
 /** 中国气象数据网只有观测资料，Open-Meteo 没有预警端点。 */
@@ -296,6 +340,33 @@ const ZH = {
     '打开后按下面的分钟数单独请求一次预警，比取数时次勤得多；仍只在新增、解除或等级变化时投递。数据源不提供预警时这项不起作用。',
   alertEvery: '即时通知间隔（分钟）',
   alertEveryDescription: '1–60，默认 5。间隔越短越及时，也越费数据源的请求额度。',
+  fetchTitle: '拉取设置',
+  fetchDescription:
+    '多久向数据源取一次。取到的东西不一定投递：整轮取数取完就投递现在天气与未来天气；预警与实况可以单独取得更勤，只用来判断要不要投递。',
+  pushTitle: '推送设置',
+  pushDescription:
+    '什么时候说给模型听。免打扰时段、温度骤变的阈值与冷却、每晚推送时刻都在这里。',
+  shiftPush: '温度骤变',
+  shiftPushDescription:
+    '现在气温相对「上一次取数」或「当天第一次取数」涨跌超过阈值时单独投递一次。它只是温度变化，不代表气象台发了预警。打开后会按「拉取设置」里的实况轮询间隔额外取一次实况，整轮取数与其它投递的节奏都不变。',
+  shiftDropC: '骤降阈值（°C）',
+  shiftDropCDescription: '相对参照降这么多度就投递一次。南北气候差异大，按本地情况调，默认 6。',
+  shiftRiseC: '骤升阈值（°C）',
+  shiftRiseCDescription: '相对参照升这么多度就投递一次。春天一次回暖常常超过 6°C。',
+  shiftGapMinutes: '骤变提醒的最小间隔（分钟）',
+  shiftGapMinutesDescription:
+    '同一条骤变提醒在这个间隔内不重复投递。只在真的投递之后开始计时，免打扰期间不消耗。',
+  shiftPollEvery: '实况轮询间隔（分钟）',
+  shiftPollEveryDescription:
+    '5–120，默认 15。只取当前实况、只更新比对照，不投递现在天气；关掉「温度骤变」后这个轮询不会运行。',
+  quietFromHour: '免打扰开始（整点）',
+  quietFromHourDescription:
+    '这个整点起不投递现在天气、未来天气与温度骤变，按你所在时区算；与结束相同表示不启用。',
+  quietToHour: '免打扰结束（整点）',
+  quietToHourDescription: '这个整点恢复投递。跨夜请让开始晚于结束，例如 23 到 7。',
+  quietAlerts: '免打扰也压掉天气预警',
+  quietAlertsDescription:
+    '默认关闭：夜里生效中的预警时间敏感，仍会投递，即时通知也照旧。打开后预警与即时通知一起静音。',
   horizons: '投递哪些未来时次',
   horizonsDescription: '1/6/12/24/48 小时各自开关，至少留一个；五个都关时自动保留 24 小时。',
   horizon1h: '1 小时后',
@@ -394,6 +465,33 @@ const EN = {
     'Check alerts separately every few minutes, far more often than the fetch slots; still delivered only when they appear, clear or change level. Has no effect on a provider without alerts.',
   alertEvery: 'Instant notification interval (minutes)',
   alertEveryDescription: '1–60, default 5. Shorter is quicker and uses more of the provider quota.',
+  fetchTitle: 'Fetch settings',
+  fetchDescription:
+    'How often to call the provider. Fetching does not imply delivering: the full fetch delivers current weather and forecast right away, while alerts and observations can be checked more often just to decide whether to deliver.',
+  pushTitle: 'Push settings',
+  pushDescription:
+    'When to tell the model. Quiet hours, the sharp-shift thresholds and gap, and the nightly push time live here.',
+  shiftPush: 'Sharp temperature shift',
+  shiftPushDescription:
+    'Deliver one event when the temperature moves past the threshold against the previous fetch or the first fetch of the day. It is a measurement, not an official alert. Turning it on adds an observation poll at the interval set under Fetch settings; the regular fetch and every other delivery keep their cadence.',
+  shiftDropC: 'Drop threshold (°C)',
+  shiftDropCDescription: 'Deliver once when the temperature falls this many degrees below the reference. Tune it to the local climate; default 6.',
+  shiftRiseC: 'Rise threshold (°C)',
+  shiftRiseCDescription: 'Deliver once when the temperature climbs this many degrees above the reference. A spring warm spell often clears 6°C.',
+  shiftGapMinutes: 'Minimum gap between shift alerts (minutes)',
+  shiftGapMinutesDescription:
+    'The same shift alert is not delivered again within this interval. The gap starts counting only after a delivery, and quiet hours do not consume it.',
+  shiftPollEvery: 'Observation poll interval (minutes)',
+  shiftPollEveryDescription:
+    '5–120, default 15. Fetches the current observation only to refresh the reference; it never delivers current weather. No poll runs while sharp temperature shift is off.',
+  quietFromHour: 'Quiet from (hour)',
+  quietFromHourDescription:
+    'From this hour, current weather, forecast and shift events are not delivered, in your timezone. Equal to "quiet until" disables the window.',
+  quietToHour: 'Quiet until (hour)',
+  quietToHourDescription: 'Delivery resumes at this hour. For an overnight window start later than the end, e.g. 23 to 7.',
+  quietAlerts: 'Quiet hours also silence warnings',
+  quietAlertsDescription:
+    'Off by default: an alert in force overnight is time-sensitive and still delivered, instant notifications included. Turning this on silences both.',
   horizons: 'Which forecast horizons to deliver',
   horizonsDescription: 'Switch 1/6/12/24/48 hours individually; at least one stays on, and all-off falls back to 24 hours.',
   horizon1h: '1 hour ahead',
@@ -436,7 +534,7 @@ const pick = (
 ): ConfigGroup['schema']['properties'] => Object.fromEntries(keys.map((key) => [key, all[key]]));
 
 /**
- * 配置页按用途拆成六组：数据源与地区、凭证，以及现在/预报/预警/推送四块。
+ * 配置页按用途拆组：数据源与地区、凭证，现在/预报/预警三块，以及拉取与推送两组。
  * 面板写配置时按组提交，schema 之外的键会被服务端忽略，分组要与面板保持一致。
  */
 export function weatherConfigGroups(language: Language): ConfigGroup[] {
@@ -544,6 +642,66 @@ export function weatherConfigGroups(language: Language): ConfigGroup[] {
           description: t.alertEveryDescription,
           minimum: 1,
           maximum: 60,
+          'x-hot': true,
+        },
+        'worlds.weather.shiftPush': {
+          type: 'boolean',
+          title: t.shiftPush,
+          description: t.shiftPushDescription,
+          'x-hot': true,
+        },
+        'worlds.weather.shiftDropC': {
+          type: 'number',
+          title: t.shiftDropC,
+          description: t.shiftDropCDescription,
+          minimum: 1,
+          maximum: 30,
+          'x-hot': true,
+        },
+        'worlds.weather.shiftRiseC': {
+          type: 'number',
+          title: t.shiftRiseC,
+          description: t.shiftRiseCDescription,
+          minimum: 1,
+          maximum: 30,
+          'x-hot': true,
+        },
+        'worlds.weather.shiftGapMinutes': {
+          type: 'integer',
+          title: t.shiftGapMinutes,
+          description: t.shiftGapMinutesDescription,
+          minimum: 10,
+          maximum: 1440,
+          'x-hot': true,
+        },
+        'worlds.weather.shiftPollEvery': {
+          type: 'integer',
+          title: t.shiftPollEvery,
+          description: t.shiftPollEveryDescription,
+          minimum: 5,
+          maximum: 120,
+          'x-hot': true,
+        },
+        'worlds.weather.quietFromHour': {
+          type: 'integer',
+          title: t.quietFromHour,
+          description: t.quietFromHourDescription,
+          minimum: 0,
+          maximum: 23,
+          'x-hot': true,
+        },
+        'worlds.weather.quietToHour': {
+          type: 'integer',
+          title: t.quietToHour,
+          description: t.quietToHourDescription,
+          minimum: 0,
+          maximum: 23,
+          'x-hot': true,
+        },
+        'worlds.weather.quietAlerts': {
+          type: 'boolean',
+          title: t.quietAlerts,
+          description: t.quietAlertsDescription,
           'x-hot': true,
         },
         'worlds.weather.nowDetail': {
@@ -666,11 +824,13 @@ export function weatherConfigGroups(language: Language): ConfigGroup[] {
       w('showForecast'), w('forecastDetail'), w('horizon1h'), w('horizon6h'), w('horizon12h'),
       w('horizon24h'), w('horizon48h'),
     ]),
-    group('world:weather.alerts', t.alertsTitle, t.alertsDescription, [
-      w('showAlerts'), w('alertPush'), w('alertEvery'),
+    group('world:weather.alerts', t.alertsTitle, t.alertsDescription, [w('showAlerts'), w('alertPush')]),
+    group('world:weather.fetch', t.fetchTitle, t.fetchDescription, [
+      w('requestEvery'), w('alertEvery'), w('shiftPollEvery'),
     ]),
-    group('world:weather.schedule', t.scheduleTitle, t.scheduleDescription, [
-      w('requestEvery'), w('nightlyPush'), w('nightlyPushTime'),
+    group('world:weather.push', t.pushTitle, t.pushDescription, [
+      w('nightlyPush'), w('nightlyPushTime'), w('quietFromHour'), w('quietToHour'), w('quietAlerts'),
+      w('shiftPush'), w('shiftDropC'), w('shiftRiseC'), w('shiftGapMinutes'),
     ]),
   ];
 }

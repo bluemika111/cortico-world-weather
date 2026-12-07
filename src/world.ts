@@ -6,7 +6,8 @@
  * - 正文全部按外部事件投递：数据源写的文本不能被当成我们自己的话；
  * - 三类信息至少保留一项，全关时自动恢复「现在天气」；未来时次同理，全关保留 24 小时；
  * - 另可打开「每晚推送」，到点递一条明天的天气加当前生效预警；
- * - 「天气预警」还能开「即时通知」：按分钟单独拉预警，有变化立即投递。
+ * - 「天气预警」还能开「即时通知」：按分钟单独拉预警，有变化立即投递；
+ * - 取数与投递是两件事：实况轮询只刷新比对照，不投递现在天气；免打扰时段只拦住投递，数据照常更新。
  */
 import { fileURLToPath } from 'node:url';
 import type {
@@ -25,6 +26,9 @@ import {
   needsCoordinates,
   parseAlertMinutes,
   parseDetailMode,
+  parsePollMinutes,
+  parseShiftDegrees,
+  parseShiftGap,
   parseNightlyTime,
   parseProvider,
   parseRefreshHours,
@@ -40,6 +44,16 @@ import { makeFetchJson } from './http.ts';
 import { fetchAlertsOnly, fetchWeather, type AlertPoll } from './providers/index.ts';
 import { formatDateKey, formatLocalDateTime, nextSlotAt, nextWallClockAt, tomorrowNoonMs } from './location.ts';
 import { renderAlerts, renderForecast, renderNextDay, renderNow, renderWeatherError } from './model-text.ts';
+import { inQuietWindow, parseQuietHour } from './quiet.ts';
+import {
+  LAST_WINDOW_MS,
+  baselineOf,
+  detectShifts,
+  localDateKey,
+  renderShift,
+  type ShiftBaseline,
+  type ShiftFinding,
+} from './shift.ts';
 import type { DetailMode, FetchJson, HorizonHours, WeatherSnapshot } from './types.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
@@ -121,6 +135,17 @@ export class WeatherWorld implements World {
   private pendingNow: number | null = null;
   private pendingForecast: number | null = null;
   private lastAlertSignature: string | null = null;
+  private observeDueAt = Number.POSITIVE_INFINITY;
+  private armedObserve = '';
+  /** 窗口内的气温参照（按时间升序），用来抓「几小时内」的骤变。 */
+  private shiftHistory: ShiftBaseline[] = [];
+  /** 上一次成功取数的气温参照。 */
+  private shiftLast: ShiftBaseline | null = null;
+  /** 当天第一次取数的气温参照，按操作者时区换日重置。 */
+  private shiftToday: ShiftBaseline | null = null;
+  private shiftTodayKey = '';
+  /** 上一条骤变提醒真正投递的时刻，用于最小间隔。 */
+  private lastShiftAtMs = 0;
   private lastConfigKey = '';
   private lastRefreshError: string | null = null;
   private readonly warned = new Set<string>();
@@ -223,6 +248,20 @@ export class WeatherWorld implements World {
             ? '选数据源，填它需要的省市与凭证；区县查不到时有的数据源会回退到所属地级市。'
             : 'Pick a provider and fill the province/city and credentials it needs; providers that only know prefecture-level cities fall back.',
         },
+        {
+          id: 'push',
+          title: zh ? '推送设置' : 'Push settings',
+          description: zh
+            ? '什么时候说给模型听：免打扰时段、温度骤变的阈值与冷却、每晚推送时刻。'
+            : 'When to tell the model: quiet hours, sharp-shift thresholds and gap, and the nightly push time.',
+        },
+        {
+          id: 'fetch',
+          title: zh ? '拉取设置' : 'Fetch settings',
+          description: zh
+            ? '多久向数据源取一次。取到的东西不一定投递：实况轮询只更新比对照，不推现在天气。'
+            : 'How often to call the provider. Fetching does not imply delivering: the observation poll only refreshes the reference.',
+        },
       ],
       invoke: (panel, method) => this.invokePanel(panel, method),
       promptDocs: [
@@ -238,9 +277,11 @@ export class WeatherWorld implements World {
     };
   }
 
-  /** 两个面板的数据接口；开关与凭证仍由面板通过 setConfig 写回。 */
+  /** 四个面板的数据接口；开关与凭证仍由面板通过 setConfig 写回。 */
   private async invokePanel(panel: string, method: string): Promise<unknown> {
-    if (panel !== 'settings' && panel !== 'source') throw new Error(`未知面板：${panel}`);
+    if (panel !== 'settings' && panel !== 'source' && panel !== 'push' && panel !== 'fetch') {
+      throw new Error(`未知面板：${panel}`);
+    }
     if (method === 'state') {
       const cfg = this.cfg;
       const sections = normalizeSections(cfg);
@@ -262,11 +303,21 @@ export class WeatherWorld implements World {
         provider: parseProvider(cfg.provider),
         location: cfg.city || cfg.province || '-',
         interval: parseRefreshHours(cfg.requestEvery),
+        requestEvery: parseRefreshHours(cfg.requestEvery),
         autoGeocode: cfg.autoGeocode === true,
         alertPush: cfg.alertPush === true,
         alertEvery: parseAlertMinutes(cfg.alertEvery),
         nightlyPush: cfg.nightlyPush,
         nightlyPushTime: formatNightlyTime(parseNightlyTime(cfg.nightlyPushTime)),
+        shiftPush: cfg.shiftPush === true,
+        shiftDropC: parseShiftDegrees(cfg.shiftDropC),
+        shiftRiseC: parseShiftDegrees(cfg.shiftRiseC),
+        shiftGapMinutes: parseShiftGap(cfg.shiftGapMinutes),
+        shiftPollEvery: parsePollMinutes(cfg.shiftPollEvery),
+        quietFromHour: parseQuietHour(cfg.quietFromHour, 23),
+        quietToHour: parseQuietHour(cfg.quietToHour, 7),
+        quietAlerts: cfg.quietAlerts === true,
+        quietNow: this.inQuiet(this.clock()),
         nextFetchAt: Number.isFinite(this.nextDueAt)
           ? formatLocalDateTime(this.nextDueAt, this.opts.timezone)
           : null,
@@ -328,9 +379,15 @@ export class WeatherWorld implements World {
     this.lastConfigKey = '';
     this.lastRefreshError = null;
     this.warned.clear();
+    this.shiftHistory = [];
+    this.shiftLast = null;
+    this.shiftToday = null;
+    this.shiftTodayKey = '';
+    this.lastShiftAtMs = 0;
     this.armNextFetch(this.clock());
     this.armNightly(this.clock());
     this.armAlert(this.clock());
+    this.armObserve(this.clock());
     // 启动不阻塞模型循环；网络失败只记日志，下一轮再试。
     void this.refreshNow(true);
     this.schedule();
@@ -351,6 +408,12 @@ export class WeatherWorld implements World {
     this.armedNightly = '';
     this.alertDueAt = Number.POSITIVE_INFINITY;
     this.armedAlert = '';
+    this.observeDueAt = Number.POSITIVE_INFINITY;
+    this.armedObserve = '';
+    this.shiftHistory = [];
+    this.shiftLast = null;
+    this.shiftToday = null;
+    this.shiftTodayKey = '';
   }
 
   private schedule(): void {
@@ -368,9 +431,11 @@ export class WeatherWorld implements World {
     if (parseRefreshHours(this.cfg.requestEvery) !== this.armedHours) this.armNextFetch(this.clock());
     if (this.nightlyKey() !== this.armedNightly) this.armNightly(this.clock());
     if (this.alertKey() !== this.armedAlert) this.armAlert(this.clock());
+    if (this.observeKey() !== this.armedObserve) this.armObserve(this.clock());
     if (this.clock() >= this.nextDueAt) await this.refreshNow(true);
     if (this.clock() >= this.nightlyDueAt) await this.runNightlyPush();
     if (this.clock() >= this.alertDueAt) await this.runAlertPoll();
+    if (this.clock() >= this.observeDueAt) await this.runObservePoll();
   }
 
   /** 取数排在本地 00:00 起算的整点时次；刚失败过时提前重试。 */
@@ -414,6 +479,124 @@ export class WeatherWorld implements World {
       key === 'off' ? Number.POSITIVE_INFINITY : nowMs + parseAlertMinutes(this.cfg.alertEvery) * 60_000;
   }
 
+  /** 实况轮询：开了「温度骤变」才跑，只刷新比对照，不投递现在天气。 */
+  private observeKey(): string {
+    const cfg = this.cfg;
+    if (cfg.shiftPush !== true) return 'off';
+    return `${parsePollMinutes(cfg.shiftPollEvery)}m`;
+  }
+
+  private armObserve(nowMs: number): void {
+    const key = this.observeKey();
+    this.armedObserve = key;
+    this.observeDueAt =
+      key === 'off' ? Number.POSITIVE_INFINITY : nowMs + parsePollMinutes(this.cfg.shiftPollEvery) * 60_000;
+  }
+
+  private async runObservePoll(): Promise<void> {
+    const nowMs = this.clock();
+    this.armObserve(nowMs);
+    if (this.observeKey() === 'off') return;
+    if (!this.running || !this.host) return;
+    try {
+      // 强制取一次并写回缓存：投递时用的是这份最新的，不必再请求一遍。
+      const snapshot = await this.loadSnapshot(true);
+      if (!this.running || !this.host) return;
+      this.persistResolvedCoordinates(snapshot);
+      await this.noteObservation(snapshot, this.host, nowMs);
+    } catch (error) {
+      this.warnOnce(`observe:${message(error)}`, `实况轮询取数失败：${message(error)}`);
+    }
+  }
+
+  /** 此刻是否落在免打扰时段：只拦投递，数据仍照常取、比对照照常更新。 */
+  private inQuiet(nowMs: number): boolean {
+    const cfg = this.cfg;
+    return inQuietWindow(
+      nowMs,
+      this.opts.timezone,
+      parseQuietHour(cfg.quietFromHour, 23),
+      parseQuietHour(cfg.quietToHour, 7),
+    );
+  }
+
+  /** 窗口内最旧的一条参照：轮询越勤，越不能拿「上一轮」当参照，否则永远量不出几小时内的骤变。 */
+  private shiftReference(current: ShiftBaseline): ShiftBaseline | null {
+    for (const item of this.shiftHistory) {
+      if (item.fetchedAtMs >= current.fetchedAtMs) continue;
+      if (current.fetchedAtMs - item.fetchedAtMs > LAST_WINDOW_MS) continue;
+      return item;
+    }
+    return null;
+  }
+
+  /**
+   * 用一份快照更新气温参照；越过阈值且不在免打扰里就投递一条骤变。
+   * 静音期间只更新参照、不投递，也不消耗冷却——否则早上第一轮会把整夜的温差一次性倒出来。
+   */
+  private async noteObservation(snapshot: WeatherSnapshot, host: WorldHost, nowMs: number): Promise<void> {
+    const cfg = this.cfg;
+    const current = baselineOf(snapshot);
+    if (!current) return;
+    const dayKey = localDateKey(current.atMs, this.opts.timezone);
+    if (dayKey !== this.shiftTodayKey) {
+      this.shiftTodayKey = dayKey;
+      this.shiftToday = current;
+    }
+    // 先更新参照再判断：这样「当天第一次取数」不会跟本次自己比。
+    const reference = this.shiftReference(current);
+    const today = this.shiftToday;
+    this.shiftHistory = this.shiftHistory.filter((item) => current.fetchedAtMs - item.fetchedAtMs <= LAST_WINDOW_MS);
+    this.shiftHistory.push(current);
+    this.shiftLast = current;
+
+    if (cfg.shiftPush !== true || this.inQuiet(nowMs)) return;
+    const [hit] = detectShifts({
+      current,
+      last: reference,
+      today: today && today.fetchedAtMs < current.fetchedAtMs ? today : null,
+      dropC: parseShiftDegrees(cfg.shiftDropC),
+      riseC: parseShiftDegrees(cfg.shiftRiseC),
+    });
+    if (!hit) return;
+    const gapMs = parseShiftGap(cfg.shiftGapMinutes) * 60_000;
+    if (nowMs - this.lastShiftAtMs < gapMs) return;
+    this.lastShiftAtMs = nowMs;
+    await this.push(
+      host,
+      'weather.shift',
+      renderShift(hit, {
+        city: snapshot.location.city,
+        timezone: this.opts.timezone,
+        ...(snapshot.now?.condition ? { condition: snapshot.now.condition } : {}),
+        providerName: snapshot.providerName,
+      }),
+      { trigger: 'flush' },
+      undefined,
+      {
+        provider: snapshot.provider,
+        direction: hit.direction,
+        deltaC: hit.deltaC,
+        fromC: hit.fromC,
+        toC: hit.toC,
+        reference: hit.reference,
+      },
+    );
+  }
+
+  /** 免打扰期间清掉上一条未投递的快照事件，免得时段结束后被总线补播。 */
+  private async dropPending(host: WorldHost, slot: 'now' | 'forecast'): Promise<void> {
+    const previous = slot === 'now' ? this.pendingNow : this.pendingForecast;
+    if (slot === 'now') this.pendingNow = null;
+    else this.pendingForecast = null;
+    if (previous === null || !host.withdrawPending) return;
+    try {
+      await host.withdrawPending(previous);
+    } catch (error) {
+      this.warnOnce(`withdraw:${slot}`, `撤回上一条天气事件失败：${message(error)}`);
+    }
+  }
+
   /** 按分钟单独拉一次预警；有变化才投递，和整轮取数共用同一份签名。 */
   private async runAlertPoll(): Promise<void> {
     const nowMs = this.clock();
@@ -440,6 +623,8 @@ export class WeatherWorld implements World {
             fetchJson: this.fetchJson,
           });
       if (!this.running || !this.host) return;
+      // 免打扰也管这条路径：静音时不更新签名，时段一过第一次轮询就会补一条。
+      if (cfg.quietAlerts === true && this.inQuiet(nowMs)) return;
       const signature = alertsSignature(poll.alerts);
       if (signature === this.lastAlertSignature) return;
       this.lastAlertSignature = signature;
@@ -461,7 +646,10 @@ export class WeatherWorld implements World {
     }
   }
 
-  /** 每晚推送：明天的天气加当前生效中的预警，一天一次。 */
+  /**
+   * 每晚推送：明天的天气加当前生效中的预警，一天一次。
+   * 这是操作者自己定的定时提醒，不受免打扰时段影响。
+   */
   private async runNightlyPush(): Promise<void> {
     const nowMs = this.clock();
     this.armNightly(nowMs);
@@ -529,9 +717,14 @@ export class WeatherWorld implements World {
     if (!this.running || !this.host) return;
     const host = this.host;
 
+    const nowAt = this.clock();
+    const quiet = this.inQuiet(nowAt);
+
     if (sections.now) {
       if (snapshot.capabilities.now && snapshot.now) {
-        await this.pushReplace(host, 'weather.now', renderNow(snapshot, display.nowDetail), 'piggyback', 'now', ['snapshot']);
+        // 免打扰只拦投递；上一条未投递的也要撤回，否则时段结束后会被补播。
+        if (quiet) await this.dropPending(host, 'now');
+        else await this.pushReplace(host, 'weather.now', renderNow(snapshot, display.nowDetail), 'piggyback', 'now', ['snapshot']);
       } else {
         this.warnOnce(`now:${snapshot.provider}`, `${snapshot.providerName} 没有返回当前天气。`);
       }
@@ -539,8 +732,11 @@ export class WeatherWorld implements World {
 
     if (sections.forecast) {
       if (snapshot.capabilities.forecast && snapshot.horizons.length > 0) {
-        const text = renderForecast(snapshot, display.forecastDetail, display.hours);
-        await this.pushReplace(host, 'weather.forecast', text, 'piggyback', 'forecast', ['snapshot']);
+        if (quiet) await this.dropPending(host, 'forecast');
+        else {
+          const text = renderForecast(snapshot, display.forecastDetail, display.hours);
+          await this.pushReplace(host, 'weather.forecast', text, 'piggyback', 'forecast', ['snapshot']);
+        }
       } else if (!snapshot.capabilities.forecast) {
         this.warnOnce(`forecast:${snapshot.provider}`, `${snapshot.providerName} 不提供未来预报。`);
       }
@@ -548,8 +744,10 @@ export class WeatherWorld implements World {
 
     if (sections.alerts) {
       if (snapshot.capabilities.alerts) {
+        // 预警默认不受免打扰影响；静音时不更新签名，时段一过就会按最新状态补一条。
+        const silenced = quiet && cfg.quietAlerts === true;
         const signature = alertsSignature(snapshot.alerts);
-        if (signature !== this.lastAlertSignature) {
+        if (!silenced && signature !== this.lastAlertSignature) {
           this.lastAlertSignature = signature;
           await this.push(host, 'weather.alert', renderAlerts(snapshot), { trigger: 'flush' }, undefined, {
             provider: snapshot.provider,
@@ -563,6 +761,9 @@ export class WeatherWorld implements World {
         );
       }
     }
+
+    // 整轮取数也喂一次比对照：两条参照都由这一次取数更新。
+    await this.noteObservation(snapshot, host, nowAt);
   }
 
   private async loadSnapshot(force: boolean): Promise<WeatherSnapshot> {

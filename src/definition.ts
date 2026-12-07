@@ -72,6 +72,14 @@ export const WEATHER: WorldDefinition<WeatherConfigSection> = {
         trigger: 'flush',
       },
       {
+        type: 'weather.shift',
+        description: {
+          zh: '温度骤变：现在气温相对上一次取数（3 小时内）或当天第一次取数涨跌超过阈值时递来一次，正文带参照时刻与差值，同一条提醒有最小间隔；它是观测事实，不是官方预警。',
+          en: 'Sharp temperature shift: delivered once when the temperature moves past the threshold against the previous fetch (within 3 hours) or the first fetch of the day, with the reference time and delta. A minimum gap applies. It is an observation, not an official alert.',
+        },
+        trigger: 'flush',
+      },
+      {
         type: 'weather.next_day',
         description: {
           zh: '每晚推送：到设定时刻递来明天的天气和当前生效中的预警，一天一次；需要打开「每晚推送」。',

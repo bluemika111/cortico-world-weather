@@ -63,7 +63,8 @@ describe('Weather World', () => {
       'world:weather.now',
       'world:weather.forecast',
       'world:weather.alerts',
-      'world:weather.schedule',
+      'world:weather.fetch',
+      'world:weather.push',
     ]);
     const paths = (webUi.config ?? []).flatMap((group) => Object.keys(group.schema.properties));
     expect(new Set(paths).size).toBe(paths.length);
@@ -311,7 +312,7 @@ describe('Weather World', () => {
   it('面板状态反映有效开关与强制恢复', async () => {
     const world = makeWorld({ showNow: false, showForecast: false, showAlerts: false }, [makeSnapshot()]);
     const webUi = world.webUi!('zh');
-    expect(webUi.panels?.map((panel) => panel.id)).toEqual(['settings', 'source']);
+    expect(webUi.panels?.map((panel) => panel.id)).toEqual(['settings', 'source', 'push', 'fetch']);
     expect(webUi.panels?.map((panel) => panel.title)).toContain('数据源和推送地区');
     // 两个面板都能取到同一份状态；数据源页只用它回显。
     expect(await webUi.invoke!('source', 'state', [])).toMatchObject({ provider: 'openmeteo', interval: 6 });
@@ -543,6 +544,128 @@ describe('取数与每晚推送的排程', () => {
     const state = (await webUi.invoke!('settings', 'state', [])) as Record<string, unknown>;
     expect(state).toMatchObject({ nightlyPush: true, nightlyPushTime: '21:15', nextFetchAt: '2026-11-03 00:00' });
     expect(webUi.badges?.map((badge) => badge.value)).toContain('00:00 起每 6 小时');
+    await world.stop();
+  });
+});
+
+describe('免打扰与温度骤变', () => {
+  /** 快照按取数时刻生成：骤变靠 fetchedAtMs 判断先后。 */
+  const snapshotWith = (temperatureC: number, extra: Partial<WeatherSnapshot> = {}): WeatherSnapshot =>
+    makeSnapshot({ fetchedAtMs: Date.now(), now: { condition: '阴', temperatureC }, ...extra });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('免打扰时段内不投递现在天气与未来天气', async () => {
+    vi.setSystemTime(new Date(Date.parse('2026-11-02T23:30:00+08:00')));
+    const world = new WeatherWorld({
+      cfg: { ...BASE_CFG, quietFromHour: 23, quietToHour: 7 },
+      timezone: 'Asia/Shanghai',
+      fetchSnapshot: async () => snapshotWith(11),
+    });
+    const host = new FakeHost();
+    await world.start(host);
+    await world.refreshNow();
+    const types = host.events.map((event) => event.type);
+    expect(types).not.toContain('weather.now');
+    expect(types).not.toContain('weather.forecast');
+    await world.stop();
+  });
+
+  it('免打扰默认不压预警，打开 quietAlerts 才压', async () => {
+    vi.setSystemTime(new Date(Date.parse('2026-11-02T23:30:00+08:00')));
+    const make = (quietAlerts: boolean) =>
+      new WeatherWorld({
+        cfg: { ...BASE_CFG, quietFromHour: 23, quietToHour: 7, quietAlerts },
+        timezone: 'Asia/Shanghai',
+        fetchSnapshot: async () => snapshotWith(11, { alerts: [alert()] }),
+      });
+
+    const kept = new FakeHost();
+    const worldA = make(false);
+    await worldA.start(kept);
+    await worldA.refreshNow();
+    expect(kept.events.some((event) => event.type === 'weather.alert')).toBe(true);
+    await worldA.stop();
+
+    const muted = new FakeHost();
+    const worldB = make(true);
+    await worldB.start(muted);
+    await worldB.refreshNow();
+    expect(muted.events.some((event) => event.type === 'weather.alert')).toBe(false);
+    await worldB.stop();
+  });
+
+  it('温度骤变照实况轮询取数，越阈值才投递，且不投递现在天气', async () => {
+    vi.setSystemTime(new Date(Date.parse('2026-11-02T12:00:00+08:00')));
+    const temperatures = [24, 24, 14];
+    let calls = 0;
+    const world = new WeatherWorld({
+      cfg: { ...BASE_CFG, shiftPush: true, shiftPollEvery: 5, shiftDropC: 6, shiftRiseC: 6 },
+      timezone: 'Asia/Shanghai',
+      fetchSnapshot: async () => snapshotWith(temperatures[Math.min(calls++, temperatures.length - 1)]),
+    });
+    const host = new FakeHost();
+    await world.start(host);
+    expect(calls).toBe(1);
+
+    // 第一次轮询：气温没变，不投递。
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(calls).toBe(2);
+    expect(host.events.filter((event) => event.type === 'weather.shift')).toHaveLength(0);
+
+    // 第二次轮询：降了 10 度，投递一条骤变。
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(calls).toBe(3);
+    const shifts = host.events.filter((event) => event.type === 'weather.shift');
+    expect(shifts).toHaveLength(1);
+    expect(shifts[0].text).toContain('气温骤降');
+    expect(shifts[0].text).toContain('-10°C');
+    expect(shifts[0].meta).toMatchObject({ direction: 'drop', deltaC: -10, reference: 'last' });
+
+    // 轮询只喂比对照：现在天气没有因此再投一次。
+    expect(host.events.filter((event) => event.type === 'weather.now')).toHaveLength(1);
+    await world.stop();
+  });
+
+  it('骤变冷却期内不重复投递', async () => {
+    vi.setSystemTime(new Date(Date.parse('2026-11-02T12:00:00+08:00')));
+    const temperatures = [24, 14, 24, 14];
+    let calls = 0;
+    const world = new WeatherWorld({
+      cfg: { ...BASE_CFG, shiftPush: true, shiftPollEvery: 5, shiftDropC: 6, shiftRiseC: 6, shiftGapMinutes: 180 },
+      timezone: 'Asia/Shanghai',
+      fetchSnapshot: async () => snapshotWith(temperatures[Math.min(calls++, temperatures.length - 1)]),
+    });
+    const host = new FakeHost();
+    await world.start(host);
+    await vi.advanceTimersByTimeAsync(5 * 60_000); // 24 → 14：骤降
+    await vi.advanceTimersByTimeAsync(5 * 60_000); // 14 → 24：骤升，但还在冷却里
+    await vi.advanceTimersByTimeAsync(5 * 60_000); // 24 → 14：又是骤降，仍被冷却挡住
+    expect(host.events.filter((event) => event.type === 'weather.shift')).toHaveLength(1);
+    await world.stop();
+  });
+
+  it('静音期间只更新比对照，时段结束后不补播', async () => {
+    vi.setSystemTime(new Date(Date.parse('2026-11-02T23:55:00+08:00')));
+    const temperatures = [24, 14, 14];
+    let calls = 0;
+    const world = new WeatherWorld({
+      cfg: { ...BASE_CFG, shiftPush: true, shiftPollEvery: 5, shiftDropC: 6, quietFromHour: 23, quietToHour: 7 },
+      timezone: 'Asia/Shanghai',
+      fetchSnapshot: async () => snapshotWith(temperatures[Math.min(calls++, temperatures.length - 1)]),
+    });
+    const host = new FakeHost();
+    await world.start(host);
+    await vi.advanceTimersByTimeAsync(5 * 60_000); // 静音里降到 14：不投递
+    expect(host.events.filter((event) => event.type === 'weather.shift')).toHaveLength(0);
+    // 07:00 之后的第一轮也不补播：那时比的是最新一次，不是昨晚那条。
+    await vi.advanceTimersByTimeAsync(7 * 3_600_000);
+    expect(host.events.filter((event) => event.type === 'weather.shift')).toHaveLength(0);
     await world.stop();
   });
 });
