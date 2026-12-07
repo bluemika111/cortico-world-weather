@@ -65,6 +65,7 @@ WEATHER_PIRATE_KEY=
 | `shiftDropC` / `shiftRiseC` | `6` / `6` | 骤降 / 骤升阈值（°C），1–30。 |
 | `shiftGapMinutes` | `180` | 同一条骤变提醒的最小间隔（分钟），10–1440。 |
 | `shiftPollEvery` | `15` | 实况轮询间隔（分钟），5–120；只在 `shiftPush` 打开时运行。 |
+| `quietPush` | `true` | 免打扰总开关；关着时下面的整点不起作用。 |
 | `quietFromHour` / `quietToHour` | `23` / `7` | 免打扰时段（整点，操作者时区），起止相同表示不启用。 |
 | `quietAlerts` | `false` | 免打扰是否也压掉预警与即时通知。 |
 | `nowDetail` | `detailed` | 现在天气正文的详略：`brief` 只写天气现象与气温（不含体感），`detailed` 照旧写全部要素。 |
@@ -81,7 +82,7 @@ WEATHER_PIRATE_KEY=
 - **天气开关**：现在天气、天气预报、天气预警各占一张卡片，各带自己的开关与选项（现在天气有详略下拉，天气预报有详略下拉和五个时次开关，天气预警有开关和「即时通知」开关）。三项里只剩最后一项时那一项直接禁用，五个时次里只剩最后一个时也一样。
 - 如果通过配置表单把三项都关掉，运行时自动恢复「现在天气」；五个时次都关掉时自动保留「24 小时后」。面板会显示这次是强制恢复的。
 - 详略下拉只管主动投递的事件；`weather_now`、`weather_forecast` 的回执把要素写全，但 `weather_forecast` 只返回还开着的时次。工具列表跟着三项开关走。
-- **推送设置**：免打扰时段（起止整点 + 是否连预警一起静音，下方显示此刻是否在静音里）、温度骤变（开关、骤降/骤升阈值、最小间隔）、每晚推送（开关 + 时刻，「天气预报」和「天气预警」都关着时说明今晚没有内容可投递）。
+- **推送设置**：免打扰（总开关 + 起止整点 + 是否连预警一起静音，下方显示此刻是否在静音里；开关关着时下面几项直接禁用）、温度骤变（开关、骤降/骤升阈值、最小间隔）、每晚推送（开关 + 时刻，「天气预报」和「天气预警」都关着时说明今晚没有内容可投递）。
 - **拉取设置**：整轮取数间隔（1–48 小时，从本地凌晨 00:00 起算，改完立即重排）并显示下次取数时间；预警即时通知间隔（1–60 分钟）与实况轮询间隔（5–120 分钟）。后两项的开关分别在前两个面板上，关着时输入框直接禁用并说明。
 - 取数与投递是两件事：整轮取数取到就投递现在天气与未来天气；实况轮询只更新气温比对照，不投递现在天气。免打扰只拦投递，数据照常更新。
 - 面板下方显示「上一次获取」的实况、未来与预警正文、获取时间和经纬度，并提供「刷新一次」按钮。
@@ -161,7 +162,7 @@ WEATHER_PIRATE_KEY=
 cd cortico-world-weather
 corepack pnpm install
 corepack pnpm run build          # 面板产物 dist/webui.js（npm pack / publish 前会自动跑）
-corepack pnpm exec vitest run    # 123 个用例
+corepack pnpm exec vitest run    # 124 个用例
 corepack pnpm exec tsc --noEmit
 corepack pnpm exec tsc -p tsconfig.web.json --noEmit
 corepack pnpm run describe       # 重新生成 describe.json
@@ -189,7 +190,7 @@ corepack pnpm exec tsx scripts/extension-check.ts "<扩展目录>/cortico-world-
 | `src/model-text.ts` | 事件正文（含次日天气）与工具回执：简略/详细两种写法，数据源写的文本压平限长。 |
 | `src/webui/client.ts` | 四个面板：天气开关、数据源和推送地区、推送设置、拉取设置，共用一套读取/写入/轮询的脚手架。 |
 | `src/ENV_PROMPT.md` | 环境提示词。 |
-| `tests/` | 123 个用例：时间/时次、免打扰与骤变、七个适配器、正文、World 接线、面板状态、manifest/describe。 |
+| `tests/` | 124 个用例：时间/时次、免打扰与骤变、七个适配器、正文、World 接线、面板状态、manifest/describe。 |
 
 ### 测试与验证状态
 

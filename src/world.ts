@@ -314,6 +314,7 @@ export class WeatherWorld implements World {
         shiftRiseC: parseShiftDegrees(cfg.shiftRiseC),
         shiftGapMinutes: parseShiftGap(cfg.shiftGapMinutes),
         shiftPollEvery: parsePollMinutes(cfg.shiftPollEvery),
+        quietPush: cfg.quietPush === true,
         quietFromHour: parseQuietHour(cfg.quietFromHour, 23),
         quietToHour: parseQuietHour(cfg.quietToHour, 7),
         quietAlerts: cfg.quietAlerts === true,
@@ -512,6 +513,7 @@ export class WeatherWorld implements World {
   /** 此刻是否落在免打扰时段：只拦投递，数据仍照常取、比对照照常更新。 */
   private inQuiet(nowMs: number): boolean {
     const cfg = this.cfg;
+    if (cfg.quietPush !== true) return false;
     return inQuietWindow(
       nowMs,
       this.opts.timezone,

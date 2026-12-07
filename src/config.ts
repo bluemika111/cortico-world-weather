@@ -52,6 +52,8 @@ export interface WeatherConfigSection {
   /** 实况轮询间隔（分钟），5–120：只更新比对照，不投递现在天气。 */
   shiftPollEvery: number;
 
+  /** 免打扰总开关；关着时下面的整点设置不起作用。 */
+  quietPush: boolean;
   /** 免打扰开始整点（0–23，操作者时区）；与结束相同表示不启用。 */
   quietFromHour: number;
   /** 免打扰结束整点。 */
@@ -110,6 +112,7 @@ export const WEATHER_DEFAULTS: WeatherConfigSection = {
   shiftRiseC: 6,
   shiftGapMinutes: 180,
   shiftPollEvery: 15,
+  quietPush: true,
   quietFromHour: 23,
   quietToHour: 7,
   quietAlerts: false,
@@ -359,6 +362,9 @@ const ZH = {
   shiftPollEvery: '实况轮询间隔（分钟）',
   shiftPollEveryDescription:
     '5–120，默认 15。只取当前实况、只更新比对照，不投递现在天气；关掉「温度骤变」后这个轮询不会运行。',
+  quietPush: '免打扰',
+  quietPushNote: '打开后按时段不投递现在天气、未来天气与温度骤变；数据照常更新，时段结束不补播。',
+  quietDisabled: '免打扰关着，任何时间都投递。',
   quietFromHour: '免打扰开始（整点）',
   quietFromHourDescription:
     '这个整点起不投递现在天气、未来天气与温度骤变，按你所在时区算；与结束相同表示不启用。',
@@ -484,6 +490,9 @@ const EN = {
   shiftPollEvery: 'Observation poll interval (minutes)',
   shiftPollEveryDescription:
     '5–120, default 15. Fetches the current observation only to refresh the reference; it never delivers current weather. No poll runs while sharp temperature shift is off.',
+  quietPush: 'Quiet hours',
+  quietPushNote: 'Current weather, forecast and shift events are not delivered inside the window; data still updates and nothing is replayed when the window ends.',
+  quietDisabled: 'Quiet hours are off, so everything is delivered around the clock.',
   quietFromHour: 'Quiet from (hour)',
   quietFromHourDescription:
     'From this hour, current weather, forecast and shift events are not delivered, in your timezone. Equal to "quiet until" disables the window.',
@@ -682,6 +691,12 @@ export function weatherConfigGroups(language: Language): ConfigGroup[] {
           maximum: 120,
           'x-hot': true,
         },
+        'worlds.weather.quietPush': {
+          type: 'boolean',
+          title: t.quietPush,
+          description: t.quietPushNote,
+          'x-hot': true,
+        },
         'worlds.weather.quietFromHour': {
           type: 'integer',
           title: t.quietFromHour,
@@ -829,7 +844,7 @@ export function weatherConfigGroups(language: Language): ConfigGroup[] {
       w('requestEvery'), w('alertEvery'), w('shiftPollEvery'),
     ]),
     group('world:weather.push', t.pushTitle, t.pushDescription, [
-      w('nightlyPush'), w('nightlyPushTime'), w('quietFromHour'), w('quietToHour'), w('quietAlerts'),
+      w('nightlyPush'), w('nightlyPushTime'), w('quietPush'), w('quietFromHour'), w('quietToHour'), w('quietAlerts'),
       w('shiftPush'), w('shiftDropC'), w('shiftRiseC'), w('shiftGapMinutes'),
     ]),
   ];

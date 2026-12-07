@@ -36,6 +36,7 @@ interface State {
   shiftRiseC?: number;
   shiftGapMinutes?: number;
   shiftPollEvery?: number;
+  quietPush?: boolean;
   quietFromHour?: number;
   quietToHour?: number;
   quietAlerts?: boolean;
@@ -132,6 +133,7 @@ const GROUP_OF: Record<string, string> = {
   shiftPollEvery: 'world:weather.fetch',
   nightlyPush: 'world:weather.push',
   nightlyPushTime: 'world:weather.push',
+  quietPush: 'world:weather.push',
   quietFromHour: 'world:weather.push',
   quietToHour: 'world:weather.push',
   quietAlerts: 'world:weather.push',
@@ -235,6 +237,9 @@ const TEXT = {
     // ---- 推送设置 ----
     quietTitle: '免打扰时段',
     quietDesc: '时段内不投递现在天气、未来天气与温度骤变；按操作者所在时区算，起止相同表示不启用。',
+    quietPush: '免打扰',
+    quietPushNote: '打开后按时段不投递现在天气、未来天气与温度骤变；数据照常更新，时段结束不补播。',
+    quietDisabled: '免打扰关着，任何时间都投递。',
     quietFrom: '从（整点）',
     quietTo: '到（整点）',
     quietAlertsLabel: '免打扰也压掉天气预警',
@@ -369,6 +374,9 @@ const TEXT = {
     // ---- push settings ----
     quietTitle: 'Quiet hours',
     quietDesc: 'Current weather, forecast and shift events are not delivered inside this window, in your timezone. Equal start and end disables it.',
+    quietPush: 'Quiet hours',
+    quietPushNote: 'Current weather, forecast and shift events are not delivered inside the window; data still updates and nothing is replayed when the window ends.',
+    quietDisabled: 'Quiet hours are off, so everything is delivered around the clock.',
     quietFrom: 'From (hour)',
     quietTo: 'Until (hour)',
     quietAlertsLabel: 'Quiet hours also silence alerts',
@@ -784,7 +792,18 @@ export const pushPanel: WebUiPanel = {
     const nightlyCard = ctx.ui.sheet({ title: S.nightlyTitle, desc: S.nightlyDesc });
     ctx.root.append(quietCard.el, shiftCard.el, nightlyCard.el);
 
-    // ---- 免打扰 ----
+    // ---- 免打扰：先有总开关，关着时下面的整点设置不起作用 ----
+    const quietBox = ctx.ui.checkbox(S.quietPush, {
+      checked: kit.state.quietPush === true,
+      title: S.quietPushNote,
+      onChange: async (checked) => {
+        kit.beginSave();
+        if (!(await kit.writeConfig('quietPush', checked))) quietBox.setChecked(!checked);
+        syncQuiet();
+      },
+    });
+    quietCard.body.append(quietBox.el, ctx.ui.msgline(S.quietPushNote));
+
     const quietFrom = numberField(ctx, kit, S, quietCard.body, {
       label: S.quietFrom,
       key: 'quietFromHour',
@@ -807,12 +826,26 @@ export const pushPanel: WebUiPanel = {
     });
     const quietStatus = ctx.ui.msgline('');
     quietCard.body.append(quietAlertsBox.el, ctx.ui.msgline(S.quietAlertsNote), quietStatus);
+
+    let quietState: State = kit.state;
     const renderQuiet = (next: State): void => {
-      const span = next.quietFromHour === next.quietToHour ? S.quietOff : `${next.quietFromHour}:00 → ${next.quietToHour}:00`;
+      quietState = next;
+      if (next.quietPush !== true) {
+        quietStatus.textContent = S.quietDisabled;
+        return;
+      }
+      const span =
+        next.quietFromHour === next.quietToHour ? S.quietOff : `${next.quietFromHour}:00 → ${next.quietToHour}:00`;
       quietStatus.textContent = next.quietNow ? S.quietActive(span) : S.quietIdle(span);
-      quietStatus.classList.toggle('bad', false);
     };
-    renderQuiet(kit.state);
+    const syncQuiet = (): void => {
+      const on = quietBox.checked;
+      quietFrom.disabled = !on;
+      quietTo.disabled = !on;
+      quietAlertsBox.input.disabled = !on;
+      renderQuiet(quietState);
+    };
+    syncQuiet();
 
     // ---- 温度骤变 ----
     const shiftBox = ctx.ui.checkbox(S.shiftPush, {
@@ -880,6 +913,7 @@ export const pushPanel: WebUiPanel = {
     nightlyCard.body.append(nightlyBox.el, ctx.ui.field(S.nightlyTime, nightlyTime), ctx.ui.msgline(S.nightlyDesc));
 
     kit.watch((next) => {
+      if (quietBox.checked !== (next.quietPush === true)) quietBox.setChecked(next.quietPush === true);
       if (quietFrom !== document.activeElement) quietFrom.value = String(next.quietFromHour);
       if (quietTo !== document.activeElement) quietTo.value = String(next.quietToHour);
       if (quietAlertsBox.checked !== (next.quietAlerts === true)) quietAlertsBox.setChecked(next.quietAlerts === true);
@@ -890,6 +924,7 @@ export const pushPanel: WebUiPanel = {
       if (nightlyBox.checked !== (next.nightlyPush === true)) nightlyBox.setChecked(next.nightlyPush === true);
       if (document.activeElement !== nightlyTime) nightlyTime.value = next.nightlyPushTime ?? '20:00';
       renderQuiet(next);
+      syncQuiet();
       syncShift();
     });
   },

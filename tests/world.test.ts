@@ -576,6 +576,22 @@ describe('免打扰与温度骤变', () => {
     await world.stop();
   });
 
+  it('免打扰开关关着时，夜里照常投递', async () => {
+    vi.setSystemTime(new Date(Date.parse('2026-11-02T23:30:00+08:00')));
+    const world = new WeatherWorld({
+      cfg: { ...BASE_CFG, quietPush: false, quietFromHour: 23, quietToHour: 7 },
+      timezone: 'Asia/Shanghai',
+      fetchSnapshot: async () => snapshotWith(11),
+    });
+    const host = new FakeHost();
+    await world.start(host);
+    await world.refreshNow();
+    const types = host.events.map((event) => event.type);
+    expect(types).toContain('weather.now');
+    expect(types).toContain('weather.forecast');
+    await world.stop();
+  });
+
   it('免打扰默认不压预警，打开 quietAlerts 才压', async () => {
     vi.setSystemTime(new Date(Date.parse('2026-11-02T23:30:00+08:00')));
     const make = (quietAlerts: boolean) =>
